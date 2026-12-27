@@ -465,7 +465,10 @@ cc-connect update --pre     # 含预发布版本
 ```toml
 [[projects]]
 reset_on_idle_mins = 60
+reset_on_idle_action = "ask" # 可选：空闲后先询问继续当前会话还是开启新会话
 ```
+
+`reset_on_idle_action` 默认为 `"reset"`，即直接自动切换。设为 `"ask"` 后，触发空闲阈值的消息会暂存，待用户选择“继续当前会话”或“开启新会话”后再发送；等待选择期间的新消息会依次排队。平台不支持交互式按钮时会回退为自动切换。
 
 
 ### 🛡️ 系统用户隔离 (`run_as_user`)

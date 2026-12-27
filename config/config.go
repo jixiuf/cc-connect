@@ -594,6 +594,10 @@ type ProjectConfig struct {
 	// the current session has been inactive for the specified number of minutes.
 	// 0 or nil disables the behavior.
 	ResetOnIdleMins *int `toml:"reset_on_idle_mins,omitempty"`
+	// ResetOnIdleAction controls what happens when reset_on_idle_mins is
+	// exceeded. "reset" (default) rotates immediately; "ask" lets the
+	// user choose whether to continue the old session or start a new one.
+	ResetOnIdleAction string `toml:"reset_on_idle_action,omitempty"`
 	// ModelScope controls what `/model switch` changes. "global" (default,
 	// also used when empty) switches the agent's model for the current and
 	// all future sessions. "session" pins the model to the current session
@@ -1254,6 +1258,11 @@ func (c *Config) validateInternal(permissive bool) error {
 		}
 		if proj.ResetOnIdleMins != nil && *proj.ResetOnIdleMins < 0 {
 			return fmt.Errorf("config: %s.reset_on_idle_mins must be >= 0", prefix)
+		}
+		switch strings.ToLower(strings.TrimSpace(proj.ResetOnIdleAction)) {
+		case "", "reset", "ask":
+		default:
+			return fmt.Errorf("config: %s.reset_on_idle_action must be \"reset\" or \"ask\", got %q", prefix, proj.ResetOnIdleAction)
 		}
 		if proj.AgentSessionIdleTimeoutMins != nil && *proj.AgentSessionIdleTimeoutMins < 0 {
 			return fmt.Errorf("config: %s.agent_session_idle_timeout_mins must be >= 0", prefix)

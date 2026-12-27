@@ -515,6 +515,9 @@ type Engine struct {
 	// processInteractiveEvents.
 	autoCompressAllowHeuristic bool
 	resetOnIdle                time.Duration
+	resetOnIdleAsk             atomic.Bool
+	idleResetChoiceMu          sync.Mutex
+	idleResetChoices           map[string]*idleResetChoice
 	// autoNameSessions names new sessions after the chat/sender identity of
 	// their first message (config: auto_name_sessions). It is atomic because a
 	// config reload sets it while sessions read it in processMessage.
@@ -1360,6 +1363,12 @@ func (e *Engine) SetResetOnIdle(d time.Duration) {
 		return
 	}
 	e.resetOnIdle = d
+}
+
+// SetResetOnIdleAction selects whether an expired session is reset
+// immediately ("reset") or presented to the user as a choice ("ask").
+func (e *Engine) SetResetOnIdleAction(action string) {
+	e.resetOnIdleAsk.Store(strings.EqualFold(strings.TrimSpace(action), "ask"))
 }
 
 // SetAgentSessionIdleTimeout 配置单轮正常结束后的 live agent 空闲关闭时间。
@@ -4169,6 +4178,14 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 		return
 	}
 
+	if !strictVoicePrompt && strings.HasPrefix(content, IdleResetChoicePrefix) {
+		e.handleIdleResetChoice(p, msg, content, interactiveKey, resolvedWorkspace, sessions, agent)
+		return
+	}
+	if !strictVoicePrompt && !strings.HasPrefix(content, "/") && e.queueIdleResetChoiceMessage(p, msg, interactiveKey, sessions) {
+		return
+	}
+
 	if !strictVoicePrompt && strings.HasPrefix(content, "/") {
 		if e.handleCommand(p, msg, content) {
 			return
@@ -4384,15 +4401,17 @@ sessionLocked:
 		session.Unlock(lockGen)
 		return
 	}
+	if rotated, rgen, deferred := e.maybeResetSessionOnIdle(p, msg, sessions, interactiveKey, session, lockGen); deferred {
+		return
+	} else if rotated != nil {
+		session = rotated
+		lockGen = rgen
+	}
 	if msg.MessageID != "" && !e.taskStatuses.TransitionForActor(msg.SessionKey, msg.MessageID, msg.UserID, TaskReceived) {
 		// A concurrent delivery may have passed the early replay check before
 		// its peer recorded the accepted task. Only one can start a turn.
 		session.Unlock(lockGen)
 		return
-	}
-	if rotated, rgen := e.maybeAutoResetSessionOnIdle(p, msg, sessions, interactiveKey, session, lockGen); rotated != nil {
-		session = rotated
-		lockGen = rgen
 	}
 	// Record that a real user message is being processed. This keeps
 	// LastUserActivity separate from UpdatedAt (bumped by every Unlock), so
@@ -4579,15 +4598,23 @@ func runMessageAccepted(msg *Message) {
 	callback()
 }
 
+// maybeAutoResetSessionOnIdle retains the focused helper contract used by the
+// automatic-reset regression tests. Interactive dispatch uses
+// maybeResetSessionOnIdle so it can defer the original message for a choice.
 func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions *SessionManager, interactiveKey string, session *Session, lockGen uint64) (*Session, uint64) {
+	rotated, gen, _ := e.maybeResetSessionOnIdle(p, msg, sessions, interactiveKey, session, lockGen)
+	return rotated, gen
+}
+
+func (e *Engine) maybeResetSessionOnIdle(p Platform, msg *Message, sessions *SessionManager, interactiveKey string, session *Session, lockGen uint64) (*Session, uint64, bool) {
 	if e.resetOnIdle <= 0 || session == nil {
-		return nil, 0
+		return nil, 0, false
 	}
 
 	hasBackend := session.GetAgentSessionID() != ""
 	hasHistory := len(session.GetHistory(1)) > 0
 	if !hasBackend && !hasHistory {
-		return nil, 0
+		return nil, 0, false
 	}
 
 	// Prefer LastUserActivity for idle tracking: it is only updated on actual
@@ -4616,7 +4643,12 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 		}
 	}
 	if lastActive.IsZero() || time.Since(lastActive) < e.resetOnIdle {
-		return nil, 0
+		return nil, 0, false
+	}
+	if e.resetOnIdleAsk.Load() && supportsIdleResetChoices(p) {
+		session.UnlockWithoutUpdate(lockGen)
+		e.offerIdleResetChoice(p, msg, interactiveKey, session)
+		return nil, 0, true
 	}
 
 	slog.Info("auto-resetting idle session",
@@ -4650,7 +4682,7 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	if !ok {
 		slog.Error("failed to lock new session after idle auto-reset; keeping the current session locked",
 			"session_key", msg.SessionKey, "new_session", newSession.ID)
-		return nil, 0
+		return nil, 0, false
 	}
 
 	// New session is locked — now safe to release the old one.
@@ -4658,7 +4690,7 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	session.UnlockWithoutUpdate(lockGen)
 
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
-	return newSession, newGen
+	return newSession, newGen, false
 }
 
 // queueMessageForBusySession queues a message for later delivery when the
@@ -15879,15 +15911,15 @@ func (e *Engine) cmdStop(p Platform, msg *Message) {
 				return
 			}
 		}
-			if sideStopped {
-				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+		if sideStopped {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+			return
+		}
+		if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
+			if n := e.stopRelayTurns(platform, chatID); n > 0 {
+				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
 				return
 			}
-			if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
-				if n := e.stopRelayTurns(platform, chatID); n > 0 {
-					e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
-					return
-				}
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNoExecution))
 		return

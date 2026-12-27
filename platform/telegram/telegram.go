@@ -1810,6 +1810,7 @@ func telegramAudioFileExt(format string) string {
 }
 
 func (*Platform) SupportsResumeChoices() bool           { return true }
+func (*Platform) SupportsIdleResetChoices() bool        { return true }
 func (*Platform) SupportsScopedPermissionButtons() bool { return true }
 
 // SendWithButtons sends a message with an inline keyboard.

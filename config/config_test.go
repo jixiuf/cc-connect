@@ -1895,6 +1895,21 @@ func TestLoad_RejectsNegativeResetOnIdleMins(t *testing.T) {
 	}
 }
 
+func TestLoad_ParsesAndValidatesResetOnIdleAction(t *testing.T) {
+	path := writeConfigFixture(t, strings.Replace(projectWithResetOnIdleFixture, "reset_on_idle_mins = 60", "reset_on_idle_mins = 60\nreset_on_idle_action = \"ask\"", 1))
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Projects[0].ResetOnIdleAction; got != "ask" {
+		t.Fatalf("reset_on_idle_action = %q, want ask", got)
+	}
+	path = writeConfigFixture(t, strings.Replace(projectWithResetOnIdleFixture, "reset_on_idle_mins = 60", "reset_on_idle_mins = 60\nreset_on_idle_action = \"invalid\"", 1))
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "reset_on_idle_action") {
+		t.Fatalf("invalid action error = %v", err)
+	}
+}
+
 func TestLoad_ParsesAgentSessionIdleTimeoutMins(t *testing.T) {
 	configPath := writeConfigFixture(t, projectWithAgentSessionIdleTimeoutFixture)
 

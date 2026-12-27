@@ -1336,6 +1336,7 @@ func buildDiscordActionRows(rows [][]core.ButtonOption) []discordgo.MessageCompo
 }
 
 func (*Platform) SupportsScopedPermissionButtons() bool { return true }
+func (*Platform) SupportsIdleResetChoices() bool        { return true }
 
 func (p *Platform) SendWithButtons(ctx context.Context, rctx any, content string, buttons [][]core.ButtonOption) error {
 	if len(buttons) == 0 {

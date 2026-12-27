@@ -800,6 +800,7 @@ func main() {
 		applyHistoryBootstrapConfig(&proj, engine)
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
+		engine.SetResetOnIdleAction(proj.ResetOnIdleAction)
 		engine.SetModelScope(proj.ModelScope)
 		engine.SetAutoNameSessions(proj.AutoNameSessions)
 		if defaulted {
@@ -1997,6 +1998,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	applyHistoryBootstrapConfig(proj, engine)
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
+	engine.SetResetOnIdleAction(proj.ResetOnIdleAction)
 	engine.SetModelScope(proj.ModelScope)
 	engine.SetAutoNameSessions(proj.AutoNameSessions)
 	if defaulted {

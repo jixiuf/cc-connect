@@ -5526,6 +5526,10 @@ const requesterOnlyFallback = "此卡片仅提问者本人可操作 / Only the r
 // askqStaleFallback is used until the engine has provided a localizer.
 const askqStaleFallback = "这个问题已经回答过了或已失效 / That question was already answered or is no longer active"
 
+// SupportsIdleResetChoices reports that cmd: card callbacks preserve the
+// clicker's identity and the original conversation key.
+func (*Platform) SupportsIdleResetChoices() bool { return true }
+
 // SetAskQuestionLiveCheck implements core.AskQuestionStateAware.
 func (p *Platform) SetAskQuestionLiveCheck(c core.AskQuestionLiveCheck) {
 	p.askqLiveCheck.Store(&c)

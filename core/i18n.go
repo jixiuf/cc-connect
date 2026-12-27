@@ -604,6 +604,14 @@ const (
 	MsgQueuedMessagesDropped          MsgKey = "queued_messages_dropped"
 	MsgMessageDiscardedBySessionReset MsgKey = "message_discarded_by_session_reset"
 	MsgSessionAutoResetIdle           MsgKey = "session_auto_reset_idle"
+	MsgIdleResetTitle                 MsgKey = "idle_reset_title"
+	MsgIdleResetAsk                   MsgKey = "idle_reset_ask"
+	MsgIdleResetContinue              MsgKey = "idle_reset_continue"
+	MsgIdleResetNew                   MsgKey = "idle_reset_new"
+	MsgIdleResetQueued                MsgKey = "idle_reset_queued"
+	MsgIdleResetExpired               MsgKey = "idle_reset_expired"
+	MsgIdleResetContinued             MsgKey = "idle_reset_continued"
+	MsgIdleResetStartedNew            MsgKey = "idle_reset_started_new"
 	MsgSessionClosingGraceful         MsgKey = "session_closing_graceful"
 
 	MsgDeleteUsage              MsgKey = "delete_usage"
@@ -4070,6 +4078,22 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "⏰ %d 分以上操作がなかったため、新しいセッションに自動切り替えました。",
 		LangSpanish:            "⏰ La sesión se reinició automáticamente tras %d minuto(s) de inactividad.",
 	},
+	MsgIdleResetTitle: {
+		LangEnglish: "Continue this session?", LangChinese: "是否继续当前会话？", LangTraditionalChinese: "是否繼續目前對話？", LangJapanese: "このセッションを続けますか？", LangSpanish: "¿Continuar esta sesión?",
+	},
+	MsgIdleResetAsk: {
+		LangEnglish:            "This session has been idle for more than %d minute(s). Choose whether to keep its context or start fresh. Your message will be sent after you choose.",
+		LangChinese:            "当前会话已空闲超过 %d 分钟。请选择继续沿用上下文，或开启新会话；本条消息将在选择后发送。",
+		LangTraditionalChinese: "目前對話已閒置超過 %d 分鐘。請選擇繼續沿用上下文，或開啟新對話；本則訊息將在選擇後送出。",
+		LangJapanese:           "このセッションは %d 分以上操作されていません。コンテキストを引き継ぐか、新しいセッションを開始するか選んでください。メッセージは選択後に送信されます。",
+		LangSpanish:            "Esta sesión lleva más de %d minuto(s) inactiva. Elige si quieres conservar el contexto o iniciar una sesión nueva. El mensaje se enviará después de elegir.",
+	},
+	MsgIdleResetContinue:   {LangEnglish: "Continue current session", LangChinese: "继续当前会话", LangTraditionalChinese: "繼續目前對話", LangJapanese: "現在のセッションを続ける", LangSpanish: "Continuar sesión actual"},
+	MsgIdleResetNew:        {LangEnglish: "Start new session", LangChinese: "开启新会话", LangTraditionalChinese: "開啟新對話", LangJapanese: "新しいセッションを開始", LangSpanish: "Iniciar sesión nueva"},
+	MsgIdleResetQueued:     {LangEnglish: "Your message is queued until you choose a session.", LangChinese: "消息已排队，将在你选择会话后发送。", LangTraditionalChinese: "訊息已排隊，將在你選擇對話後送出。", LangJapanese: "セッションを選択するまでメッセージを待機させます。", LangSpanish: "El mensaje está en cola hasta que elijas una sesión."},
+	MsgIdleResetExpired:    {LangEnglish: "This session choice is no longer available. Send your message again.", LangChinese: "该会话选择已失效，请重新发送消息。", LangTraditionalChinese: "該對話選擇已失效，請重新傳送訊息。", LangJapanese: "この選択は期限切れです。メッセージをもう一度送信してください。", LangSpanish: "Esta elección ya no está disponible. Envía el mensaje de nuevo."},
+	MsgIdleResetContinued:  {LangEnglish: "Continuing the current session.", LangChinese: "已继续当前会话。", LangTraditionalChinese: "已繼續目前對話。", LangJapanese: "現在のセッションを続けます。", LangSpanish: "Se continúa la sesión actual."},
+	MsgIdleResetStartedNew: {LangEnglish: "Started a new session.", LangChinese: "已开启新会话。", LangTraditionalChinese: "已開啟新對話。", LangJapanese: "新しいセッションを開始しました。", LangSpanish: "Se inició una sesión nueva."},
 	MsgSessionClosingGraceful: {
 		LangEnglish:            "⏳ Wrapping up your previous session (usually a few seconds, up to 2 minutes). Your new session will start automatically.",
 		LangChinese:            "⏳ 正在结束上一个会话（通常几秒钟，最多2分钟）。新会话将自动启动。",
