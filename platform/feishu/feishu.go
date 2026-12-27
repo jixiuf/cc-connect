@@ -129,6 +129,11 @@ type replyContext struct {
 	messageID           string
 	chatID              string
 	sessionKey          string
+	inboundContext      bool
+	chatType            string
+	threadID            string
+	rootID              string
+	parentID            string
 	bootstrapThread     bool
 	admittedBeforeAsync bool // original create_time passed ingress ordering before media download
 	strictTokens        []*core.InboundAdmission
@@ -1823,6 +1828,12 @@ func (p *Platform) deliverCoreMessage(msg *core.Message) {
 	if msg == nil || h == nil {
 		return
 	}
+	if rc, ok := msg.ReplyCtx.(replyContext); ok {
+		msg.ExtraContent = joinFeishuExtraContent(
+			formatFeishuMessageContext(msg.MessageID, msg.ChatID, msg.ChatName, msg.UserID, rc, p.groupChatHistoryShare),
+			msg.ExtraContent,
+		)
+	}
 	p.populateWorkspaceChannelKeys(msg)
 	if p.isMessageRecalled(msg.MessageID) {
 		slog.Debug(p.tag()+": recalled message dispatch dropped", "message_id", msg.MessageID)
@@ -2359,6 +2370,45 @@ func joinFeishuExtraContent(parts ...string) string {
 	return strings.Join(nonEmpty, "\n\n")
 }
 
+// formatFeishuMessageContext exposes the provider identifiers an agent needs
+// to retrieve surrounding Feishu context with an external tool. Keep this in
+// the platform adapter so core remains platform-agnostic.
+func formatFeishuMessageContext(messageID, chatID, chatName, senderOpenID string, rctx replyContext, groupHistoryAllowed bool) string {
+	if !rctx.inboundContext || messageID == "" {
+		return ""
+	}
+	lines := []string{"[飞书消息上下文]", "message_id=" + messageID}
+	appendField := func(name, value string) {
+		if value != "" {
+			lines = append(lines, name+"="+value)
+		}
+	}
+	appendField("chat_id", chatID)
+	appendField("chat_name", chatName)
+	appendField("chat_type", rctx.chatType)
+	appendField("sender_open_id", senderOpenID)
+	appendField("thread_id", rctx.threadID)
+	appendField("root_id", rctx.rootID)
+	appendField("parent_id", rctx.parentID)
+	quotedID := rctx.parentID
+	if quotedID == "" {
+		quotedID = rctx.rootID
+	}
+	if quotedID != "" && quotedID != messageID {
+		appendField("quoted_message_id", quotedID)
+	}
+	if rctx.chatType == "group" && !groupHistoryAllowed {
+		lines = append(lines,
+			"context_recovery=当前群未启用群聊历史共享。不得使用 thread_id、root_id 或 chat_id 主动读取额外的飞书消息；上下文不足时请用户提供所需内容。",
+		)
+	} else {
+		lines = append(lines,
+			"context_recovery=当当前会话上下文不足以理解用户的指代或续接请求时，先使用 lark-im skill 或 lark-cli 主动读取飞书上下文：有 thread_id 时读取该话题，否则用 chat_id 读取最近消息；不要先要求用户重复上下文。",
+		)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (p *Platform) isGroupHistoryNewCommand(msgType, content string, mentions []*larkim.MentionEvent) bool {
 	if msgType != "text" {
 		return false
@@ -2686,7 +2736,11 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 		}
 	}
 
-	rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey, admittedBeforeAsync: admittedBeforeDownload}
+	rctx := replyContext{
+		messageID: messageID, chatID: chatID, sessionKey: sessionKey, inboundContext: true,
+		chatType: chatType, threadID: stringValue(msg.ThreadId), rootID: stringValue(msg.RootId),
+		parentID: stringValue(msg.ParentId), admittedBeforeAsync: admittedBeforeDownload,
+	}
 	if strictToken != nil {
 		rctx.strictTokens = []*core.InboundAdmission{strictToken}
 	}
@@ -2843,6 +2897,7 @@ func (p *Platform) dispatchMessageWithHistory(ctx context.Context, msgType, cont
 	}
 	dispatchCore := func(msg *core.Message) {
 		msg.ChatID = chatID
+		msg.ChatType = rctx.chatType
 		if p.strictInbound {
 			rc, ok := msg.ReplyCtx.(replyContext)
 			if !ok {

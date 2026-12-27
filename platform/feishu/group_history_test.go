@@ -233,8 +233,76 @@ func TestFeishuGroupHistory_MainChannelSharesOrderedMessagesAndConsumesOnce(t *t
 
 	sendGroupHistoryText(t, p, "m5", "ou_john", "nothing old should repeat", "oc_main", "", true)
 	second := awaitGroupHistoryMessage(t, messages)
-	if second.ExtraContent != "" {
+	if strings.Contains(second.ExtraContent, "Recent Feishu group messages") {
 		t.Fatalf("consumed history repeated: %q", second.ExtraContent)
+	}
+}
+
+func TestFeishuInboundMessage_InjectsProviderContext(t *testing.T) {
+	messages := make(chan *core.Message, 1)
+	p := newGroupHistoryTestPlatform(func(_ core.Platform, msg *core.Message) { messages <- msg })
+
+	sendGroupHistoryText(t, p, "om_trigger", "ou_john", "check this", "oc_main", "", true)
+	msg := awaitGroupHistoryMessage(t, messages)
+	for _, want := range []string{
+		"[飞书消息上下文]",
+		"message_id=om_trigger",
+		"chat_id=oc_main",
+		"chat_name=Main group",
+		"chat_type=group",
+		"sender_open_id=ou_john",
+		"context_recovery=",
+		"先使用 lark-im skill 或 lark-cli 主动读取飞书上下文",
+		"不要先要求用户重复上下文",
+	} {
+		if !strings.Contains(msg.ExtraContent, want) {
+			t.Fatalf("ExtraContent missing %q: %q", want, msg.ExtraContent)
+		}
+	}
+	if msg.ChatType != "group" {
+		t.Fatalf("ChatType = %q, want group", msg.ChatType)
+	}
+}
+
+func TestFormatFeishuMessageContext_ThreadReply(t *testing.T) {
+	got := formatFeishuMessageContext("om_current", "oc_chat", "Project chat", "ou_alice", replyContext{
+		inboundContext: true,
+		chatType:       "group",
+		threadID:       "omt_thread",
+		rootID:         "om_root",
+		parentID:       "om_parent",
+	}, true)
+	for _, want := range []string{
+		"message_id=om_current",
+		"thread_id=omt_thread",
+		"root_id=om_root",
+		"parent_id=om_parent",
+		"quoted_message_id=om_parent",
+		"有 thread_id 时读取该话题，否则用 chat_id 读取最近消息",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("context missing %q: %q", want, got)
+		}
+	}
+}
+
+func TestFormatFeishuMessageContext_GroupHistoryDisabledBlocksRecovery(t *testing.T) {
+	got := formatFeishuMessageContext("om_current", "oc_chat", "Project chat", "ou_alice", replyContext{
+		inboundContext: true,
+		chatType:       "group",
+		threadID:       "omt_thread",
+		rootID:         "om_root",
+	}, false)
+	for _, want := range []string{
+		"当前群未启用群聊历史共享",
+		"不得使用 thread_id、root_id 或 chat_id 主动读取额外的飞书消息",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("context missing %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "先使用 lark-im skill") {
+		t.Fatalf("disabled group history still encourages recovery: %q", got)
 	}
 }
 
@@ -267,7 +335,7 @@ func TestFeishuGroupHistory_NewResetsPendingContext(t *testing.T) {
 	sendGroupHistoryText(t, p, "m1", "ou_alice", "old context", "oc_main", "", false)
 	sendGroupHistoryText(t, p, "m2", "ou_john", "/new", "oc_main", "", true)
 	newMessage := awaitGroupHistoryMessage(t, messages)
-	if newMessage.ExtraContent != "" {
+	if strings.Contains(newMessage.ExtraContent, "old context") {
 		t.Fatalf("/new received stale context: %q", newMessage.ExtraContent)
 	}
 
@@ -289,7 +357,7 @@ func TestFeishuGroupHistory_ThreadScopesDoNotLeakAndMainDoesNotFollowFork(t *tes
 	// pending history for the next main-channel mention.
 	sendGroupHistoryText(t, p, "main-trigger-a", "ou_john", "task A", "oc_main", "", true)
 	mainA := awaitGroupHistoryMessage(t, messages)
-	if mainA.ExtraContent != "" {
+	if strings.Contains(mainA.ExtraContent, "Recent Feishu group messages") {
 		t.Fatalf("first main trigger unexpectedly had context: %q", mainA.ExtraContent)
 	}
 	sendGroupHistoryText(t, p, "main-context-1", "ou_alice", "context B1", "oc_main", "", false)
@@ -360,7 +428,7 @@ func TestFeishuGroupHistory_GroupReplyAllRemainsImmediate(t *testing.T) {
 
 	sendGroupHistoryText(t, p, "m1", "ou_alice", "reply immediately", "oc_main", "", false)
 	msg := awaitGroupHistoryMessage(t, messages)
-	if msg.Content != "reply immediately" || msg.ExtraContent != "" {
+	if msg.Content != "reply immediately" || strings.Contains(msg.ExtraContent, "Recent Feishu group messages") {
 		t.Fatalf("group_reply_all behavior changed: content=%q extra=%q", msg.Content, msg.ExtraContent)
 	}
 }

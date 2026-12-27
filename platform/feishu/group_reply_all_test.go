@@ -136,7 +136,7 @@ func TestFeishuGroupReplyAllChats_PreservesHistoryForUnselectedChats(t *testing.
 		"group_reply_all": true, "group_reply_all_chats": "oc_allowed", "group_chat_history_share": true,
 	}, func(_ core.Platform, msg *core.Message) { messages <- msg })
 	sendGroupHistoryText(t, p, "m1", "ou_alice", "reply immediately", "oc_allowed", "", false)
-	if msg := awaitGroupHistoryMessage(t, messages); msg.ExtraContent != "" {
+	if msg := awaitGroupHistoryMessage(t, messages); strings.Contains(msg.ExtraContent, "Recent Feishu group messages") {
 		t.Fatalf("selected group was incorrectly buffered: %q", msg.ExtraContent)
 	}
 	sendGroupHistoryText(t, p, "m2", "ou_alice", "pending group context", "oc_main", "", false)
@@ -148,7 +148,7 @@ func TestFeishuGroupReplyAllChats_PreservesHistoryForUnselectedChats(t *testing.
 	}
 	msg.OnAccepted()
 	sendGroupHistoryText(t, p, "m4", "ou_alice", "next turn", "oc_main", "", true)
-	if msg := awaitGroupHistoryMessage(t, messages); msg.ExtraContent != "" {
+	if msg := awaitGroupHistoryMessage(t, messages); strings.Contains(msg.ExtraContent, "Recent Feishu group messages") {
 		t.Fatalf("consumed history repeated: %q", msg.ExtraContent)
 	}
 }

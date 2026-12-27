@@ -738,7 +738,7 @@ func TestThreadBackfillReportsTruncation(t *testing.T) {
 		got := make(chan *core.Message, 1)
 		p := s.platform(func(_ core.Platform, msg *core.Message) { got <- msg })
 		sendGroupText(t, p, tfTrigger, tfAlice, "@_user_1 analyse", now, true)
-		if msg := waitMessage(t, got); msg.ExtraContent != "" {
+		if msg := waitMessage(t, got); strings.Contains(msg.ExtraContent, "most recent") || strings.Contains(msg.ExtraContent, "latest") {
 			t.Fatalf("ExtraContent = %q, want no notice", msg.ExtraContent)
 		}
 	})
