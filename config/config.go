@@ -679,6 +679,9 @@ type ProjectConfig struct {
 	// Empty or "queue" preserves FIFO queuing; "steer" uses native steering
 	// when the agent supports it, falling back to the queue otherwise.
 	BusyMessageMode string `toml:"busy_message_mode,omitempty"`
+	// IgnoreMessagePatterns silently drops inbound messages whose complete text
+	// matches one of these case-insensitive wildcard patterns (* and ?).
+	IgnoreMessagePatterns []string `toml:"ignore_message_patterns,omitempty"`
 }
 
 type AgentConfig struct {
@@ -1264,6 +1267,11 @@ func (c *Config) validateInternal(permissive bool) error {
 		case "", "queue", "steer":
 		default:
 			return fmt.Errorf("config: %s.busy_message_mode must be \"queue\" or \"steer\" (got %q)", prefix, proj.BusyMessageMode)
+		}
+		for j, pattern := range proj.IgnoreMessagePatterns {
+			if strings.TrimSpace(pattern) == "" {
+				return fmt.Errorf("config: %s.ignore_message_patterns[%d] must not be empty", prefix, j)
+			}
 		}
 		if policy := proj.PermissionReview; policy != nil {
 			if policy.TimeoutSecs < 1 || policy.TimeoutSecs > 86400 || len(policy.Approvers) == 0 {

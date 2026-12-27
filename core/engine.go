@@ -452,8 +452,10 @@ type Engine struct {
 	aliasSaveAddFunc func(name, command string) error
 	aliasSaveDelFunc func(name string) error
 
-	bannedWords []string
-	bannedMu    sync.RWMutex
+	bannedWords             []string
+	bannedMu                sync.RWMutex
+	ignoreMessagePatterns   []string
+	ignoreMessagePatternsMu sync.RWMutex
 
 	disabledCmds map[string]bool
 	adminFrom    string           // comma-separated user IDs for privileged commands; "*" = all allowed users; "" = deny
@@ -1730,6 +1732,53 @@ func (e *Engine) SetBannedWords(words []string) {
 		lower[i] = strings.ToLower(w)
 	}
 	e.bannedWords = lower
+}
+
+// SetIgnoreMessagePatterns replaces the project-level inbound ignore list.
+// Patterns match the complete message text, case-insensitively; * matches any
+// number of runes and ? matches one rune. Matching messages are dropped silently.
+func (e *Engine) SetIgnoreMessagePatterns(patterns []string) {
+	e.ignoreMessagePatternsMu.Lock()
+	defer e.ignoreMessagePatternsMu.Unlock()
+	e.ignoreMessagePatterns = make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		if pattern = strings.TrimSpace(pattern); pattern != "" {
+			e.ignoreMessagePatterns = append(e.ignoreMessagePatterns, strings.ToLower(pattern))
+		}
+	}
+}
+
+func wildcardMatch(pattern, text string) bool {
+	p, s := []rune(pattern), []rune(text)
+	prev := make([]bool, len(s)+1)
+	prev[0] = true
+	for _, token := range p {
+		next := make([]bool, len(s)+1)
+		if token == '*' {
+			next[0] = prev[0]
+			for j := 1; j <= len(s); j++ {
+				next[j] = prev[j] || next[j-1]
+			}
+		} else {
+			for j := 1; j <= len(s); j++ {
+				next[j] = prev[j-1] && (token == '?' || token == s[j-1])
+			}
+		}
+		prev = next
+	}
+	return prev[len(s)]
+}
+
+func (e *Engine) ignoreMessage(content string) bool {
+	e.ignoreMessagePatternsMu.RLock()
+	defer e.ignoreMessagePatternsMu.RUnlock()
+	text := strings.ToLower(content)
+	for _, pattern := range e.ignoreMessagePatterns {
+		if wildcardMatch(pattern, text) {
+			return true
+		}
+	}
+	return false
 }
 
 // SetRateLimitCfg configures per-session message rate limiting.
@@ -3805,6 +3854,26 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	}
 	if !sessionActorAllowed(p, msg.SessionKey, msg.UserID) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCardRequesterOnly))
+		return
+	}
+	// Ignore filtering happens before durable replay claims, arrival hooks,
+	// rate limiting, receipts, queueing and agent/session work. ExtraContent is
+	// deliberately included because it is part of the user's effective input.
+	ignoreText := strings.TrimSpace(msg.Content)
+	if msg.ExtraContent != "" {
+		if ignoreText == "" {
+			ignoreText = msg.ExtraContent
+		} else {
+			ignoreText = msg.ExtraContent + "\n" + ignoreText
+		}
+	}
+	if e.ignoreMessage(ignoreText) {
+		slog.Debug("message ignored by project pattern", "platform", p.Name(), "session", msg.SessionKey, "msg_id", msg.MessageID)
+		if msg.committedInboundReceipt != nil {
+			if err := e.replayClaims.finishStrictReceipt(msg.committedInboundReceipt.id, DeliveryNotApplicable); err != nil {
+				slog.Warn("ignored message receipt could not be completed", "platform", p.Name(), "msg_id", msg.MessageID, "error", err)
+			}
+		}
 		return
 	}
 	if msg.committedInboundReceipt == nil && (msg.MessageID != "" || len(msg.ReplayIDs) != 0) {

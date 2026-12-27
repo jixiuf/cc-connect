@@ -2331,6 +2331,45 @@ func TestCUJ_D4_BannedWordsBlockMessage(t *testing.T) {
 	}
 }
 
+// CUJ-D4b · project ignore patterns silently drop matching messages before
+// receipts, hooks, queueing or agent work while ordinary input still runs.
+func TestCUJ_D4b_IgnoreMessagePatternsDropSilently(t *testing.T) {
+	env := newCUJEnv(t)
+	env.engine.SetIgnoreMessagePatterns([]string{"*仅通知，无需任何操作*", "/ignored ?"})
+
+	// Action 1: an ignored notification produces no user-visible response.
+	accepted := false
+	env.engine.ReceiveMessage(plat(env.plat), &Message{
+		SessionKey: "test:d4b", Platform: "test", MessageID: "ignored-notice",
+		UserID: "d4b", UserName: "d4b", Content: "告警恢复，仅通知，无需任何操作，谢谢", ReplyCtx: "ctx-d4b",
+		OnAccepted: func() { accepted = true },
+	})
+	// Action 2: a normal message still reaches the agent and receives a reply.
+	env.userSends("d4b", "请分析这条告警")
+	env.waitFor("normal message reply", 2*time.Second, func() bool {
+		return strings.Contains(strings.Join(env.plat.getSent(), "\n"), "ok")
+	})
+	// Action 3: commands are also matched as complete message text and dropped.
+	env.userSends("d4b", "/ignored x")
+	time.Sleep(100 * time.Millisecond)
+
+	env.agent.mu.Lock()
+	sessions := append([]*cujAgentSession(nil), env.agent.sessions...)
+	env.agent.mu.Unlock()
+	if len(sessions) != 1 {
+		t.Fatalf("agent sessions = %d, want 1 normal turn", len(sessions))
+	}
+	if prompts := sessions[0].getSentPrompts(); len(prompts) != 1 || !strings.Contains(prompts[0], "请分析这条告警") {
+		t.Fatalf("agent prompts = %q, want only the normal message", prompts)
+	}
+	if sent := env.plat.getSent(); len(sent) != 1 || !strings.Contains(sent[0], "ok") {
+		t.Fatalf("visible replies = %q, ignored messages must be silent", sent)
+	}
+	if accepted {
+		t.Fatal("ignored message triggered OnAccepted receipt callback")
+	}
+}
+
 // CUJ-D5 · group_only: in private chat the bot does not respond.
 func TestCUJ_D5_GroupOnlyLinkedToIntegration(t *testing.T) {
 	t.Log("CUJ-D5: covered by release-gate TestCC_SECURITY_02_group_only")

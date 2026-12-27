@@ -2366,6 +2366,10 @@ app_secret = "your-feishu-app-secret"
 # # Unsupported modes queue; voice/location keep existing behavior.
 # # 不支持的模式回退队列；语音和位置保持原有行为。
 # busy_message_mode = "steer"
+# Silently drop messages whose complete text matches a case-insensitive wildcard.
+# * matches any text and ? matches one character. Project-scoped and hot-reloadable.
+# 静默忽略整条文本命中通配符的消息；不区分大小写，* 匹配任意文本，? 匹配单个字符。
+# ignore_message_patterns = ["*仅通知，无需任何操作*"]
 #
 # [projects.agent]
 # type = "pi"

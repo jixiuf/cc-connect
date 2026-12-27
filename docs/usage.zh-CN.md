@@ -189,6 +189,16 @@ auto_name_sessions = true   # 默认 false
 
 ### 忙碌时默认使用 steer
 
+项目可以在消息进入限流、队列、steer 或 Agent 会话前，按整条有效文本静默忽略消息：
+
+```toml
+[[projects]]
+name = "alerts"
+ignore_message_patterns = ["*仅通知，无需任何操作*"]
+```
+
+匹配不区分大小写，`*` 匹配任意数量字符，`?` 匹配单个字符。命中任一模式后不会回复、添加接收表情或触发消息 hook。该配置作用于项目下的所有平台，并支持 `/config reload`。
+
 在项目层设置 `busy_message_mode = "steer"` 后，任务执行期间收到的普通文本、文件和图片会加入同一个正在执行的任务，无需加 `/ps`。支持纯文件和纯图片消息。省略该配置或设为 `"queue"` 时，仍使用默认队列。配置值不区分大小写，忽略首尾空格。
 
 ```toml

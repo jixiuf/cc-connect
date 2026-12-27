@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -3940,6 +3941,40 @@ func TestSaveConfig_PreservesBusyMessageMode(t *testing.T) {
 	}
 	if reloaded.Language != "zh" {
 		t.Fatalf("language = %q, want zh", reloaded.Language)
+	}
+}
+
+func TestLoad_IgnoreMessagePatterns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    []string
+		invalid bool
+	}{
+		{name: "omitted"},
+		{name: "patterns", value: `ignore_message_patterns = ["*仅通知*", "alert-??"]`, want: []string{"*仅通知*", "alert-??"}},
+		{name: "empty pattern", value: `ignore_message_patterns = ["  "]`, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := "[[projects]]\nname = \"demo\"\n" + tc.value + "\n[projects.agent]\ntype = \"pi\"\n[[projects.platforms]]\ntype = \"telegram\"\n"
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if tc.invalid {
+				if err == nil || !strings.Contains(err.Error(), "ignore_message_patterns") {
+					t.Fatalf("expected ignore_message_patterns error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cfg.Projects[0].IgnoreMessagePatterns, tc.want) {
+				t.Fatalf("ignore_message_patterns = %v, want %v", cfg.Projects[0].IgnoreMessagePatterns, tc.want)
+			}
+		})
 	}
 }
 

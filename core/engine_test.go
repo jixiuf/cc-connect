@@ -3475,6 +3475,34 @@ func TestEngine_BannedWordsEmpty(t *testing.T) {
 	}
 }
 
+func TestEngine_IgnoreMessagePatterns(t *testing.T) {
+	e := newTestEngine()
+	e.SetIgnoreMessagePatterns([]string{"*仅通知，无需任何操作*", "alert-??"})
+
+	for _, text := range []string{"前缀 仅通知，无需任何操作 后缀", "ALERT-42"} {
+		if !e.ignoreMessage(text) {
+			t.Errorf("expected %q to be ignored", text)
+		}
+	}
+	for _, text := range []string{"需要操作", "alert-4", "prefix alert-42"} {
+		if e.ignoreMessage(text) {
+			t.Errorf("did not expect %q to be ignored", text)
+		}
+	}
+}
+
+func TestEngine_IgnoreMessagePatternsReloadClears(t *testing.T) {
+	e := newTestEngine()
+	e.SetIgnoreMessagePatterns([]string{"ignore me"})
+	if !e.ignoreMessage("IGNORE ME") {
+		t.Fatal("case-insensitive pattern did not match")
+	}
+	e.SetIgnoreMessagePatterns(nil)
+	if e.ignoreMessage("ignore me") {
+		t.Fatal("cleared ignore patterns still matched")
+	}
+}
+
 // --- disabled commands tests ---
 
 func TestEngine_DisabledCommands(t *testing.T) {

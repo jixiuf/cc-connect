@@ -597,6 +597,7 @@ func main() {
 		if len(cfg.BannedWords) > 0 {
 			engine.SetBannedWords(cfg.BannedWords)
 		}
+		engine.SetIgnoreMessagePatterns(proj.IgnoreMessagePatterns)
 
 		// Wire disabled commands (project-level)
 		if len(proj.DisabledCommands) > 0 {
@@ -2005,6 +2006,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	applyAgentSessionIdleTimeout(engine, proj.AgentSessionIdleTimeoutMins)
 
 	engine.SetBusyMessageMode(proj.BusyMessageMode)
+	engine.SetIgnoreMessagePatterns(proj.IgnoreMessagePatterns)
 
 	// Reload instant reply
 	if cfg.InstantReply.Enabled != nil && *cfg.InstantReply.Enabled {
