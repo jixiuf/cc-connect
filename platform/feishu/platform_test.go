@@ -1780,21 +1780,26 @@ func TestBuildToolDisplay_ShowsPatchText(t *testing.T) {
 	}
 }
 
-func TestAllowChat_FiltersGroupMessages(t *testing.T) {
+func TestChatScope_FiltersGroupMessages(t *testing.T) {
 	tests := []struct {
 		name      string
 		allowChat string
+		denyChat  string
 		chatID    string
 		chatType  string
 		wantPass  bool
 	}{
-		{"empty allow_chat permits all groups", "", "oc_abc", "group", true},
-		{"wildcard permits all groups", "*", "oc_abc", "group", true},
-		{"matching chat_id passes", "oc_abc", "oc_abc", "group", true},
-		{"non-matching chat_id blocked", "oc_abc", "oc_xyz", "group", false},
-		{"multiple chat_ids, match second", "oc_abc,oc_xyz", "oc_xyz", "group", true},
-		{"multiple chat_ids, no match", "oc_abc,oc_def", "oc_xyz", "group", false},
-		{"private chat bypasses allow_chat filter", "oc_abc", "oc_xyz", "p2p", true},
+		{"empty allow_chat permits all groups", "", "", "oc_abc", "group", true},
+		{"wildcard permits all groups", "*", "", "oc_abc", "group", true},
+		{"matching chat_id passes", "oc_abc", "", "oc_abc", "group", true},
+		{"non-matching chat_id blocked", "oc_abc", "", "oc_xyz", "group", false},
+		{"multiple chat_ids, match second", "oc_abc,oc_xyz", "", "oc_xyz", "group", true},
+		{"multiple chat_ids, no match", "oc_abc,oc_def", "", "oc_xyz", "group", false},
+		{"deny_chat excludes group from wildcard", "*", "oc_abc", "oc_abc", "group", false},
+		{"deny_chat permits other groups", "*", "oc_abc", "oc_xyz", "group", true},
+		{"deny_chat takes priority over explicit allow", "oc_abc", "oc_abc", "oc_abc", "group", false},
+		{"multiple denied chats match case-insensitively", "*", "oc_def, OC_ABC", "oc_abc", "group", false},
+		{"private chat bypasses group chat filters", "oc_abc", "*", "oc_xyz", "p2p", true},
 	}
 
 	for _, tt := range tests {
@@ -1804,6 +1809,7 @@ func TestAllowChat_FiltersGroupMessages(t *testing.T) {
 				"enable_feishu_card": true,
 				"group_reply_all":    true,
 				"allow_chat":         tt.allowChat,
+				"deny_chat":          tt.denyChat,
 			})
 			if err != nil {
 				t.Fatalf("newPlatform() error = %v", err)
@@ -1820,7 +1826,7 @@ func TestAllowChat_FiltersGroupMessages(t *testing.T) {
 			ip.client = lark.NewClient("cli_xxx", "secret", lark.WithHttpClient(&http.Client{
 				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					httpCalls.Add(1)
-					return nil, errors.New("unexpected Lark HTTP request in allow_chat test")
+					return nil, errors.New("unexpected Lark HTTP request in chat scope test")
 				}),
 			}))
 			msgType := "text"
@@ -1851,14 +1857,14 @@ func TestAllowChat_FiltersGroupMessages(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("onMessage() error = %v", err)
 			}
-			// allow_chat rejects before admitInboundCreateTime and before the
+			// Chat scope rejects before admitInboundCreateTime and before the
 			// dispatch goroutine starts. Each case has a fresh Platform, so its
 			// inbound order map is a synchronous dispatch-boundary witness.
 			ip.inboundOrderMu.Lock()
 			admitted := len(ip.inboundOrder) != 0
 			ip.inboundOrderMu.Unlock()
 			if admitted != tt.wantPass {
-				t.Fatalf("inbound admitted = %t, want %t for allow_chat", admitted, tt.wantPass)
+				t.Fatalf("inbound admitted = %t, want %t for chat scope", admitted, tt.wantPass)
 			}
 
 			if tt.wantPass {

@@ -9,7 +9,7 @@ import (
 // WebSocket connection. When multiple projects use the same app_id, Feishu's
 // server load-balances messages across WebSocket connections. By sharing a
 // single connection and fanning out events to all platforms, every project
-// receives every message and can apply its own allow_chat / allow_from filters.
+// receives every message and can apply its own deny_chat / allow_chat / allow_from filters.
 type sharedWSGroup struct {
 	lifecycleMu sync.Mutex
 	ready       bool

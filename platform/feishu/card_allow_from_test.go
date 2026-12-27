@@ -109,6 +109,21 @@ func TestOnCardAction_AllowFromBlocksCmdAction(t *testing.T) {
 	waitNoMessage(t, msgCh, 200*time.Millisecond, "cmd:/help from unauthorized user")
 }
 
+func TestOnCardAction_DenyChatBlocksAction(t *testing.T) {
+	ip, msgCh := newAllowFromTestPlatform(t, "*")
+	ip.allowChat = "*"
+	ip.denyChat = "oc_test_chat"
+
+	resp, err := ip.onCardAction(cardActionEvent("ou_allowed", "cmd:/help"))
+	if err != nil {
+		t.Fatalf("onCardAction() error = %v", err)
+	}
+	if resp != nil {
+		t.Fatalf("onCardAction() response = %+v, want nil", resp)
+	}
+	waitNoMessage(t, msgCh, 200*time.Millisecond, "card action from deny_chat")
+}
+
 // TestOnCardAction_AllowFromBlocksPermAllow asserts that a `perm:allow`
 // button click from a user not in allow_from does NOT dispatch.
 func TestOnCardAction_AllowFromBlocksPermAllow(t *testing.T) {

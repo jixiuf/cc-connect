@@ -176,6 +176,7 @@ type Platform struct {
 	allowFrom                  string
 	groupAllowFrom             map[string]string
 	allowChat                  string
+	denyChat                   string
 	groupOnly                  bool
 	groupReplyAll              bool
 	skipWhenMentionOthers      bool
@@ -590,6 +591,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		return nil, fmt.Errorf("%s: invalid group_allow_from: %w", name, err)
 	}
 	allowChat, _ := opts["allow_chat"].(string)
+	denyChat, _ := opts["deny_chat"].(string)
 	groupOnly, _ := opts["group_only"].(bool)
 	groupReplyAll, _ := opts["group_reply_all"].(bool)
 	skipWhenMentionOthers, _ := opts["skip_when_mention_others"].(bool)
@@ -792,6 +794,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		allowFrom:                  allowFrom,
 		groupAllowFrom:             groupAllowFrom,
 		allowChat:                  allowChat,
+		denyChat:                   denyChat,
 		groupOnly:                  groupOnly,
 		groupReplyAll:              groupReplyAll,
 		skipWhenMentionOthers:      skipWhenMentionOthers,
@@ -870,6 +873,29 @@ func (p *Platform) threadIsolationForChat(chatID string) bool {
 func (p *Platform) threadIsolationForSessionKey(sessionKey string) bool {
 	parts := strings.SplitN(sessionKey, ":", 3)
 	return len(parts) == 3 && isThreadSessionKey(sessionKey) && p.threadIsolationForChat(parts[1])
+}
+
+// chatAllowed reports whether this platform entry owns chatID. deny_chat has
+// priority over allow_chat so a catch-all project can exclude chats owned by
+// more specific project entries that share the same Feishu app.
+func (p *Platform) chatAllowed(chatID string) bool {
+	return !chatListContains(p.denyChat, chatID) && core.AllowList(p.allowChat, chatID)
+}
+
+func chatListContains(list, chatID string) bool {
+	list = strings.TrimSpace(list)
+	if list == "" {
+		return false
+	}
+	if list == "*" {
+		return true
+	}
+	for _, id := range strings.Split(list, ",") {
+		if strings.EqualFold(strings.TrimSpace(id), strings.TrimSpace(chatID)) {
+			return true
+		}
+	}
+	return false
 }
 
 // allowFromForChat returns the effective per-user allowlist for chatID.
@@ -1269,9 +1295,9 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		eventHeader = event.EventV2Base.Header
 	}
 
-	// Check allow_chat filter: skip card actions from chats this platform doesn't own.
+	// Check chat scope: skip card actions from chats this platform doesn't own.
 	if event.Event.Context != nil && event.Event.Context.OpenChatID != "" {
-		if !core.AllowList(p.allowChat, event.Event.Context.OpenChatID) {
+		if !p.chatAllowed(event.Event.Context.OpenChatID) {
 			return nil, nil
 		}
 	}
@@ -2152,7 +2178,7 @@ func (p *Platform) onMessageRecalled(_ context.Context, event *larkim.P2MessageR
 		slog.Debug(p.tag()+": recall event without message id", "chat_id", chatID)
 		return nil
 	}
-	if chatID != "" && !core.AllowList(p.allowChat, chatID) {
+	if chatID != "" && !p.chatAllowed(chatID) {
 		slog.Debug(p.tag()+": recall event from unauthorized chat", "chat_id", chatID, "message_id", messageID)
 		return nil
 	}
@@ -2515,7 +2541,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	soloChat := chatType == "group" && p.soloChatReplyAll && !groupReplyAllForChat && botOpenID != "" &&
 		!botMentioned && !atEveryone && len(msg.Mentions) == 0 && !legacyThreadAttachment &&
 		(!holdScoped || !canStageAttachment(msgType)) &&
-		core.AllowList(p.allowFromForChat(chatID), userID) && core.AllowList(p.allowChat, chatID) && p.isSoloChat(chatID)
+		core.AllowList(p.allowFromForChat(chatID), userID) && p.chatAllowed(chatID) && p.isSoloChat(chatID)
 	triggered := botMentioned || atEveryone || soloChat
 
 	// When group_reply_all is enabled, optionally let another bot own messages
@@ -2536,7 +2562,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	nextContent := p.attachmentWaitNextEnabled() && userID != "" && p.nextContentMessage(msgType, stringValue(msg.Content), msg.Mentions)
 	stagedCandidate := false
 	if nextContent && chatType == "group" && !botMentioned && !atEveryone && len(msg.Mentions) == 0 &&
-		core.AllowList(p.allowChat, chatID) && core.AllowList(p.allowFromForChat(chatID), userID) {
+		p.chatAllowed(chatID) && core.AllowList(p.allowFromForChat(chatID), userID) {
 		stagedCandidate = p.hasStagedAttachments(sessionKey, userID)
 		if stagedCandidate {
 			triggered = true
@@ -2550,7 +2576,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	// trigger an agent turn.
 	if p.groupChatHistoryShare && chatType == "group" && !groupReplyAllForChat && botOpenID != "" &&
 		!triggered && isGroupHistoryMessageType(msgType) {
-		if !core.AllowList(p.allowChat, chatID) {
+		if !p.chatAllowed(chatID) {
 			slog.Debug(p.tag()+": group history ignored for unauthorized chat", "chat_id", chatID)
 			return nil
 		}
@@ -2610,12 +2636,12 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 		}
 	}
 
-	// Check the chat scope (allow_chat / group_only) before allow_from.
+	// Check the chat scope (deny_chat / allow_chat / group_only) before allow_from.
 	// Several platform entries can share one Feishu app and all receive the
 	// same event. An entry must stay silent for chats it does not own;
 	// replying "unauthorized" there would duplicate the answer of the entry
 	// that does own the chat.
-	if chatType == "group" && !core.AllowList(p.allowChat, chatID) {
+	if chatType == "group" && !p.chatAllowed(chatID) {
 		slog.Debug(p.tag()+": message from unauthorized chat", "chat_id", chatID)
 		return nil
 	}
