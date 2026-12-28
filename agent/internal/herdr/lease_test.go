@@ -76,6 +76,21 @@ func TestEnsureRejectsForeignTerminal(t *testing.T) {
 	}
 }
 
+func TestEnsureDoesNotCreateWhenLookupFails(t *testing.T) {
+	var calls [][]string
+	c := testClient(func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return nil, cliErrorJSON("unavailable"), errors.New("exit 1")
+	})
+	_, err := c.Ensure(context.Background(), ownedSpec())
+	if err == nil {
+		t.Fatal("expected lookup error")
+	}
+	if len(calls) != 1 || calls[0][0] != "get" {
+		t.Fatalf("calls = %#v, want one get and no run", calls)
+	}
+}
+
 func TestEnsureRechecksNameTakenAndAdopts(t *testing.T) {
 	terminal := ownedTerminal()
 	getCount := 0

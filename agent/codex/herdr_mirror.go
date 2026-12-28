@@ -87,20 +87,9 @@ func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL str
 	s.mirrorStop = cancel
 	s.mirrorMu.Unlock()
 
-	threadKey := mirrorKey(threadID)
 	argv := append([]string{bin}, s.cliExtraArgs...)
 	argv = append(argv, "resume", threadID, "--remote", remoteURL)
-	labels := map[string]string{
-		"cc-connect.agent":   "codex",
-		"cc-connect.project": mirrorKey(cfg.Project),
-		"cc-connect.session": threadKey,
-	}
-	if cfg.Space != "" {
-		labels["herdr.space"] = cfg.Space
-	}
-	if cfg.Tab != "" {
-		labels["herdr.tab"] = cfg.Tab
-	}
+	labels := mirrorLabels(cfg, threadID)
 	spec := internalherdr.Spec{
 		Name:   herdrMirrorName(threadID),
 		Cwd:    s.workDir,
@@ -108,6 +97,23 @@ func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL str
 		Labels: labels,
 	}
 	go s.ensureHerdrMirror(ctx, cfg.Owner, threadID, spec)
+}
+
+func mirrorLabels(cfg herdrMirrorConfig, threadID string) map[string]string {
+	labels := map[string]string{
+		"cc-connect.agent":   "codex",
+		"cc-connect.project": mirrorKey(cfg.Project),
+		"cc-connect.session": mirrorKey(threadID),
+	}
+	if cfg.Space != "" {
+		labels["herdr.space"] = cfg.Space
+		labels["herdrel.group"] = cfg.Space
+	}
+	if cfg.Tab != "" {
+		labels["herdr.tab"] = cfg.Tab
+		labels["herdrel.name"] = cfg.Tab
+	}
+	return labels
 }
 
 func (s *appServerSession) ensureHerdrMirror(ctx context.Context, owner, threadID string, spec internalherdr.Spec) {

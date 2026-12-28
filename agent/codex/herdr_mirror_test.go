@@ -43,3 +43,18 @@ func TestNewHerdrMirrorConfigTabRequiresSpace(t *testing.T) {
 		t.Fatal("expected herdr_mirror_tab without space to fail")
 	}
 }
+
+func TestStartHerdrMirrorWritesHerdrAndHerdrelPlacementLabels(t *testing.T) {
+	labels := mirrorLabels(herdrMirrorConfig{Project: "code", Space: "feishu", Tab: "chat-1"}, "thread-1")
+	want := map[string]string{
+		"herdr.space":   "feishu",
+		"herdrel.group": "feishu",
+		"herdr.tab":     "chat-1",
+		"herdrel.name":  "chat-1",
+	}
+	for key, value := range want {
+		if labels[key] != value {
+			t.Errorf("label %s = %q, want %q", key, labels[key], value)
+		}
+	}
+}
