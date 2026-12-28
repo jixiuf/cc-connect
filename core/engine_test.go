@@ -235,10 +235,11 @@ func (a *sessionEnvRecordingAgent) EnvValue(key string) string {
 }
 
 type resultAgentSession struct {
-	events      chan Event
-	result      string
-	sendOnce    sync.Once
-	sentPrompts []string
+	events       chan Event
+	result       string
+	sendOnce     sync.Once
+	sentPrompts  []string
+	displayNames []string
 }
 
 type issue1959ConflictSession struct{ *resultAgentSession }
@@ -330,6 +331,9 @@ func (s *resultAgentSession) Events() <-chan Event                              
 func (s *resultAgentSession) CurrentSessionID() string                             { return "result-session" }
 func (s *resultAgentSession) Alive() bool                                          { return true }
 func (s *resultAgentSession) Close() error                                         { return nil }
+func (s *resultAgentSession) SetSessionDisplayName(name string) {
+	s.displayNames = append(s.displayNames, name)
+}
 
 type stubLifecyclePlatform struct {
 	stubPlatformEngine
@@ -7537,6 +7541,28 @@ func TestHandleMessage_ExtraContentPreservedThroughAlias(t *testing.T) {
 	}
 	if !strings.Contains(msg.Content, "hello world") {
 		t.Fatalf("alias not resolved: msg.Content = %q", msg.Content)
+	}
+	if msg.DisplayContent != "hi" {
+		t.Fatalf("DisplayContent = %q, want original user text", msg.DisplayContent)
+	}
+}
+
+func TestInteractiveDisplayNameExcludesInjectedExtraContent(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	sess := newResultAgentSession("ok")
+	e := NewEngine("test", &resultAgent{session: sess}, []Platform{p}, "", LangEnglish)
+	defer e.cancel()
+	e.ReceiveMessage(p, &Message{
+		SessionKey: "test:user1", MessageID: "m1", ReplyCtx: "ctx",
+		Content: "a test msg", ExtraContent: "[飞书消息上下文]\nmessage_id=m1",
+		Platform: "test", UserID: "user1",
+	})
+	waitForPlatformSend(p, 1, 2*time.Second)
+	if len(sess.displayNames) != 1 || sess.displayNames[0] != "a test msg" {
+		t.Fatalf("display names = %#v, want original user text only", sess.displayNames)
+	}
+	if len(sess.sentPrompts) != 1 || !strings.Contains(sess.sentPrompts[0], "[飞书消息上下文]") {
+		t.Fatalf("agent prompt lost injected context: %#v", sess.sentPrompts)
 	}
 }
 

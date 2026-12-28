@@ -4003,6 +4003,9 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 	}
 
 	content := strings.TrimSpace(msg.Content)
+	if msg.DisplayContent == "" {
+		msg.DisplayContent = content
+	}
 	// A claimed STT continuation is a prompt. Command and control flows can
 	// send directly to an agent before the receipt's final handoff check.
 	strictVoicePrompt := msg.committedVoiceReceipt != nil
@@ -5860,6 +5863,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.sideText = ""
 	as := state.agentSession // capture under lock to avoid race with cleanup
 	state.mu.Unlock()
+	if namer, ok := as.(SessionDisplayNamer); ok {
+		namer.SetSessionDisplayName(msg.DisplayContent)
+	}
 
 	// Run Send concurrently with processInteractiveEvents. Some agents block inside
 	// Send until the prompt turn finishes (e.g. ACP session/prompt); they may emit

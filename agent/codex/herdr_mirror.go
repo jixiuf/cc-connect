@@ -146,8 +146,8 @@ func (s *appServerSession) ensureHerdrMirror(ctx context.Context, owner, threadI
 	slog.Info("codex herdr mirror ready", "thread_id", threadID, "terminal", lease.Address)
 }
 
-func (s *appServerSession) updateHerdrMirrorTitle(prompt string) {
-	title := herdrMirrorTitle(prompt)
+func (s *appServerSession) SetSessionDisplayName(name string) {
+	title := herdrMirrorTitle(name)
 	if title == "" {
 		return
 	}

@@ -527,6 +527,14 @@ type AgentSession interface {
 	Close() error
 }
 
+// SessionDisplayNamer lets an agent session derive presentation metadata from
+// the user's message before platform context and agent instructions are added.
+// Implementations should treat the first non-empty name as authoritative so a
+// later user rename is not overwritten.
+type SessionDisplayNamer interface {
+	SetSessionDisplayName(name string)
+}
+
 // SessionLatestTurnReverter removes the latest user turn from the agent-side
 // session so a replacement can be submitted without duplicating context.
 //

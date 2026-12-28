@@ -687,7 +687,6 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	if !s.alive.Load() {
 		return fmt.Errorf("session is closed")
 	}
-	userPrompt := prompt
 	if len(files) > 0 {
 		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
 		prompt = core.AppendFileRefs(prompt, filePaths)
@@ -723,9 +722,6 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 		sendErr = s.steerTurn(threadID, activeTurn, input, clientUserMessageID)
 	} else {
 		sendErr = s.startTurn(threadID, input, turnRevision, clientUserMessageID)
-	}
-	if sendErr == nil {
-		s.updateHerdrMirrorTitle(userPrompt)
 	}
 	return sendErr
 }
