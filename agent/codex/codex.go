@@ -71,6 +71,7 @@ type Agent struct {
 	// (request_user_input_timeout_mins); always > 0 after New.
 	requestUserInputTimeout time.Duration
 	workspaceDependencies   workspaceDependenciesConfig
+	herdrMirror             herdrMirrorConfig
 }
 
 // New validates the Codex adapter options and resolves its CLI.
@@ -103,6 +104,21 @@ func New(opts map[string]any) (core.Agent, error) {
 
 	workspaceDependencies, _ := opts["workspace_dependencies"].(bool)
 	workspaceRuntime, _ := opts["workspace_dependencies_runtime"].(string)
+	herdrMirrorEnabled, _ := opts["herdr_mirror"].(bool)
+	ccDataDir, _ := opts["cc_data_dir"].(string)
+	ccProject, _ := opts["cc_project"].(string)
+	if herdrMirrorEnabled && (backend != "app_server" || !strings.HasPrefix(strings.ToLower(appServerURL), "unix://")) {
+		return nil, fmt.Errorf("codex: herdr_mirror requires backend=app_server with app_server_url=unix://...")
+	}
+	herdrOwner, _ := opts["herdr_mirror_owner"].(string)
+	herdrProject, _ := opts["herdr_mirror_project"].(string)
+	if strings.TrimSpace(herdrProject) != "" {
+		ccProject = herdrProject
+	}
+	herdrMirror, err := newHerdrMirrorConfig(herdrMirrorEnabled, ccDataDir, ccProject, herdrOwner)
+	if err != nil {
+		return nil, err
+	}
 	if workspaceDependencies && (backend != "app_server" || appServerListenURL(appServerURL) != "") {
 		return nil, fmt.Errorf("codex: workspace_dependencies requires backend=app_server with local stdio")
 	}
@@ -172,6 +188,7 @@ func New(opts map[string]any) (core.Agent, error) {
 			Enabled:     workspaceDependencies,
 			RuntimeRoot: strings.TrimSpace(workspaceRuntime),
 		},
+		herdrMirror: herdrMirror,
 	}, nil
 }
 
@@ -796,6 +813,7 @@ func (a *Agent) startSession(ctx context.Context, sessionID, modelOverride strin
 	goalAutoContinue, goalPrompt, goalLimit := a.goalAutoContinue, a.goalContinuationPrompt, a.goalContinuationLimit
 	requestUserInputTimeout := a.requestUserInputTimeout
 	workspaceDependencies := a.workspaceDependencies
+	herdrMirror := a.herdrMirror
 	cliBin := a.cmd
 	cliExtraArgs := a.cliExtraArgs
 	workDir := a.workDir
@@ -839,7 +857,12 @@ func (a *Agent) startSession(ctx context.Context, sessionID, modelOverride strin
 	}
 
 	if backend == "app_server" {
-		return newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout, workspaceDependencies)
+		session, err := newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout, workspaceDependencies)
+		if err != nil {
+			return nil, err
+		}
+		session.startHerdrMirror(herdrMirror, appServerURL)
+		return session, nil
 	}
 	if codexHome != "" {
 		extraEnv = append(extraEnv, "CODEX_HOME="+codexHome)
@@ -936,6 +959,11 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	}
 	if a.workspaceDependencies.RuntimeRoot != "" {
 		opts["workspace_dependencies_runtime"] = a.workspaceDependencies.RuntimeRoot
+	}
+	if a.herdrMirror.Enabled {
+		opts["herdr_mirror"] = true
+		opts["herdr_mirror_owner"] = a.herdrMirror.Owner
+		opts["herdr_mirror_project"] = a.herdrMirror.Project
 	}
 	return opts
 }

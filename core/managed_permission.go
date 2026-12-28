@@ -109,6 +109,7 @@ func (e *Engine) waitForPermissionReview(
 	ctx, cancel := context.WithDeadline(e.ctx, review.deadline)
 	defer cancel()
 	result := managedPermissionDenial()
+	remoteResolved := false
 	if err := e.deliverPermissionReview(ctx, p, replyCtx, pending, toolInput); err != nil {
 		slog.Warn("approval card unavailable", "platform", p.Name(), "error", err)
 	} else {
@@ -122,6 +123,8 @@ func (e *Engine) waitForPermissionReview(
 			turnExpired = true
 		case <-stop:
 			stopped = true
+		case <-pending.Resolved:
+			remoteResolved = true
 		case <-ctx.Done():
 		}
 	}
@@ -141,7 +144,17 @@ func (e *Engine) waitForPermissionReview(
 		state.pending = nil
 	}
 	state.mu.Unlock()
+	if !remoteResolved {
+		select {
+		case <-pending.Resolved:
+			remoteResolved = true
+		default:
+		}
+	}
 	pending.resolve()
+	if remoteResolved {
+		return false, false
+	}
 	if stopped {
 		return false, true
 	}

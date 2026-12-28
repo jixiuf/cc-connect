@@ -7411,6 +7411,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 	events := agentSession.Events()
 
 	var turnActive bool // true after first event, cleared on EventResult
+	var turnSource TurnSource
 	// completionDelivered tracks a background failure notice already sent for
 	// this turn. EventError can follow partial EventText; without this, the
 	// reader would send a second "task failed" message for the same turn.
@@ -7531,6 +7532,9 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				e.relayGoalEvent(state, session, sessions, event)
 				continue
 			}
+			if event.TurnSource != "" {
+				turnSource = event.TurnSource
+			}
 			// Mark workspace active on first event.
 			if !turnActive {
 				turnActive = true
@@ -7561,6 +7565,13 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 			state.mu.Unlock()
 
 			switch event.Type {
+			case EventExternalUserInput:
+				if strings.TrimSpace(event.Content) != "" {
+					e.send(p, replyCtx, e.i18n.Tf(MsgExternalUserInput, event.Content))
+					session.AddHistory("user", event.Content)
+					sessions.Save()
+				}
+
 			case EventText:
 				if event.Content != "" {
 					textParts = append(textParts, event.Content)
@@ -7650,6 +7661,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				textParts = nil
 				toolsUsed = nil
 				turnActive = false
+				turnSource = ""
 				completionDelivered = false
 				state.mu.Lock()
 				state.completionDelivered = false
@@ -7683,6 +7695,21 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				e.showAsyncUserInput(state, p, replyCtx, event)
 
 			case EventPermissionRequest:
+				if turnSource == TurnSourceExternalInteractive {
+					state.mu.Lock()
+					autoApprove := state.approveAll && e.permissionReview.Load() == nil && !event.PermissionRequiresReview
+					state.mu.Unlock()
+					if autoApprove {
+						if err := agentSession.RespondPermission(event.RequestID, PermissionResult{
+							Behavior: "allow", UpdatedInput: event.ToolInputRaw,
+						}); err != nil {
+							slog.Error("external interactive: failed to auto-approve permission", "error", err)
+						}
+						continue
+					}
+					e.waitForExternalPermission(ctx, state, agentSession, p, replyCtx, event)
+					continue
+				}
 				// Grant only when approveAll is set and no review is required.
 				// Otherwise deny since there is no active user turn, and notify
 				// the user on the platform so a silently blocked background
@@ -7760,6 +7787,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				textParts = nil
 				toolsUsed = nil
 				turnActive = false
+				turnSource = ""
 				if workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.EndTurn()
@@ -8901,6 +8929,16 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 			pending.ActorID = state.currentActorID
 			state.pending = pending
 			state.mu.Unlock()
+			if event.RequestResolved != nil {
+				go func() {
+					select {
+					case <-event.RequestResolved:
+						pending.resolve()
+					case <-stopCh:
+					case <-e.ctx.Done():
+					}
+				}()
+			}
 			e.taskStatuses.Transition(taskSessionKey, msgID, TaskWaitingApproval)
 
 			if isAskQuestion {
@@ -8957,7 +8995,13 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 					if state.isStopped() || state.userStopped() || e.ctx.Err() != nil {
 						return
 					}
+				case <-event.RequestResolved:
 				}
+				state.mu.Lock()
+				if state.pending == pending {
+					state.pending = nil
+				}
+				state.mu.Unlock()
 			}
 			e.taskStatuses.Transition(taskSessionKey, msgID, TaskRunning)
 			slog.Info("permission resolved", "request_id", event.RequestID)

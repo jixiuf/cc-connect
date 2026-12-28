@@ -1652,6 +1652,50 @@ func TestCUJ_C3_DefaultModeDenyStopsToolExecution(t *testing.T) {
 	}
 }
 
+// CUJ-C10 · An external interactive turn may ask the conversation's user for
+// permission. A normal background permission request still auto-denies; this
+// journey covers the explicit source marker and the visible continuation.
+func TestCUJ_C10_ExternalInteractiveTurnWaitsForApproval(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	a := &cujAgent{}
+	e := NewEngine("external-turn", a, []Platform{p}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+	const key = "test:user"
+	send := func(id, content string) {
+		e.ReceiveMessage(p, &Message{
+			SessionKey: key, Platform: p.Name(), MessageID: id, UserID: "user",
+			Content: content, ReplyCtx: "ctx",
+		})
+	}
+
+	// User action 1: establish the foreground conversation and its actor.
+	send("start", "start session")
+	waitForSentContaining(t, p, "ok", 2*time.Second)
+	a.mu.Lock()
+	s := a.sessions[0]
+	a.mu.Unlock()
+
+	s.events <- Event{
+		Type: EventPermissionRequest, TurnSource: TurnSourceExternalInteractive,
+		RequestID: "external-review", ToolName: "Bash", ToolInput: "date",
+		ToolInputRaw: map[string]any{"command": "date"},
+	}
+	waitForSentContaining(t, p, "external interactive task needs permission", 2*time.Second)
+
+	// User action 2: approve the externally initiated work.
+	send("allow", "allow")
+	s.events <- Event{Type: EventText, Content: "external work finished"}
+	s.events <- Event{Type: EventResult, Done: true}
+	waitForSentContaining(t, p, "external work finished", 2*time.Second)
+
+	// User action 3: verify the external result joined normal history.
+	send("history", "/history")
+	waitForSentContaining(t, p, "external work finished", 2*time.Second)
+	if history := e.sessions.GetOrCreateActive(key).GetHistory(0); len(history) < 3 || history[len(history)-1].Content != "external work finished" {
+		t.Fatalf("external interactive result missing from history: %+v", history)
+	}
+}
+
 // ===========================================================================
 // CUJ-G3 · After a platform reports its WS connection went down and then
 // came back, the engine re-initializes platform capabilities (command

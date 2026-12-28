@@ -17702,6 +17702,100 @@ func TestUnsolicitedReader_PermissionDeny(t *testing.T) {
 	e.stopUnsolicitedReader(state)
 }
 
+// An external interactive turn has a user-facing approval surface even though
+// its events arrive through the unsolicited reader. The reader must remain the
+// sole Events consumer while it waits, then resume with the same turn.
+func TestUnsolicitedReader_ExternalInteractivePermissionWaitsForUser(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+
+	permRecorder := &permRecordingSession{
+		controllableAgentSession: controllableAgentSession{
+			sessionID: "external-interactive", alive: true,
+			events: make(chan Event, 8), closed: make(chan struct{}),
+		},
+	}
+	const key = "test:external:user"
+	session := e.sessions.GetOrCreateActive(key)
+	state := &interactiveState{
+		agentSession: permRecorder, platform: p, replyCtx: "ctx",
+		eventsNeedResync: false, currentActorID: "user",
+	}
+	e.interactiveMu.Lock()
+	e.interactiveStates[key] = state
+	e.interactiveMu.Unlock()
+	e.startUnsolicitedReader(state, session, e.sessions, key, "")
+	t.Cleanup(func() { e.stopUnsolicitedReader(state) })
+
+	// The source belongs to the turn, so an earlier event may carry it while
+	// the later permission event contains only request details.
+	permRecorder.events <- Event{Type: EventToolUse, TurnSource: TurnSourceExternalInteractive, ToolName: "external-start"}
+	permRecorder.events <- Event{
+		Type:      EventPermissionRequest,
+		RequestID: "req-external", ToolName: "Bash", ToolInput: "date",
+		ToolInputRaw: map[string]any{"command": "date"},
+	}
+	waitForPlatformSend(p, 1, 2*time.Second)
+
+	permRecorder.mu.Lock()
+	callsBeforeApproval := permRecorder.permCalls
+	permRecorder.mu.Unlock()
+	if callsBeforeApproval != 0 {
+		t.Fatalf("external permission was answered before the user: calls=%d", callsBeforeApproval)
+	}
+	if !e.handlePendingPermission(p, &Message{SessionKey: key, UserID: "user", ReplyCtx: "ctx"}, "allow", key) {
+		t.Fatal("user approval did not resolve external permission")
+	}
+
+	permRecorder.events <- Event{Type: EventText, Content: "external turn completed"}
+	permRecorder.events <- Event{Type: EventResult, Done: true}
+	waitForPlatformSend(p, 3, 2*time.Second)
+
+	permRecorder.mu.Lock()
+	calls, result := permRecorder.permCalls, permRecorder.lastPermResult
+	permRecorder.mu.Unlock()
+	if calls != 1 || result.Behavior != "allow" {
+		t.Fatalf("RespondPermission calls=%d result=%+v, want one allow", calls, result)
+	}
+	if got := session.GetHistory(0); len(got) != 1 || got[0].Content != "external turn completed" {
+		t.Fatalf("external result was not consumed after approval: %+v", got)
+	}
+}
+
+func TestUnsolicitedReader_ExternalPermissionResolvedByOtherClient(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+	sessionAdapter := &permRecordingSession{controllableAgentSession: controllableAgentSession{
+		sessionID: "external-resolved", alive: true, events: make(chan Event, 8), closed: make(chan struct{}),
+	}}
+	const key = "test:resolved:user"
+	session := e.sessions.GetOrCreateActive(key)
+	state := &interactiveState{agentSession: sessionAdapter, platform: p, replyCtx: "ctx", currentActorID: "user"}
+	e.interactiveMu.Lock()
+	e.interactiveStates[key] = state
+	e.interactiveMu.Unlock()
+	e.startUnsolicitedReader(state, session, e.sessions, key, "")
+	t.Cleanup(func() { e.stopUnsolicitedReader(state) })
+
+	resolved := make(chan struct{})
+	sessionAdapter.events <- Event{Type: EventExternalUserInput, TurnSource: TurnSourceExternalInteractive, Content: "external prompt"}
+	sessionAdapter.events <- Event{Type: EventPermissionRequest, RequestID: "req", ToolName: "Bash", ToolInput: "date", RequestResolved: resolved}
+	waitForPlatformSend(p, 2, 2*time.Second)
+	close(resolved)
+	sessionAdapter.events <- Event{Type: EventText, Content: "completed elsewhere"}
+	sessionAdapter.events <- Event{Type: EventResult, Done: true}
+	waitForPlatformSend(p, 3, 2*time.Second)
+
+	sessionAdapter.mu.Lock()
+	calls := sessionAdapter.permCalls
+	sessionAdapter.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("sent redundant permission response after remote resolution: %d", calls)
+	}
+}
+
 // permRecordingSession wraps controllableAgentSession and records permission responses.
 type permRecordingSession struct {
 	controllableAgentSession

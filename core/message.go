@@ -495,19 +495,30 @@ type Message struct {
 // EventType distinguishes different kinds of agent output.
 type EventType string
 
+// TurnSource describes who initiated work that arrives outside a foreground
+// Send call. The zero value preserves the conservative background behavior.
+// Adapters should set this only when their protocol explicitly identifies the
+// turn as an external interaction that has a user available to review it.
+type TurnSource string
+
 const (
-	EventCardPreview       EventType = "card_preview"       // transient answer snapshot, never part of history
-	EventText              EventType = "text"               // intermediate or final text
-	EventHookRejected      EventType = "hook_rejected"      // Stop hook rejected prior assistant text
-	EventToolUse           EventType = "tool_use"           // tool invocation info
-	EventToolResult        EventType = "tool_result"        // tool execution result
-	EventResult            EventType = "result"             // final aggregated result
-	EventError             EventType = "error"              // error occurred
-	EventPermissionRequest EventType = "permission_request" // agent requests permission via stdio protocol
-	EventUserInputRequest  EventType = "user_input_request" // non-blocking question; answer is a user message
-	EventThinking          EventType = "thinking"           // thinking/processing status
-	EventModelSwitch       EventType = "model_switch"       // agent CLI moved the turn to another model on its own (see ModelSwitch)
-	EventGoal              EventType = "goal"               // native persisted goal changed
+	TurnSourceExternalInteractive TurnSource = "external_interactive"
+)
+
+const (
+	EventCardPreview       EventType = "card_preview"        // transient answer snapshot, never part of history
+	EventExternalUserInput EventType = "external_user_input" // user input submitted by another interactive frontend
+	EventText              EventType = "text"                // intermediate or final text
+	EventHookRejected      EventType = "hook_rejected"       // Stop hook rejected prior assistant text
+	EventToolUse           EventType = "tool_use"            // tool invocation info
+	EventToolResult        EventType = "tool_result"         // tool execution result
+	EventResult            EventType = "result"              // final aggregated result
+	EventError             EventType = "error"               // error occurred
+	EventPermissionRequest EventType = "permission_request"  // agent requests permission via stdio protocol
+	EventUserInputRequest  EventType = "user_input_request"  // non-blocking question; answer is a user message
+	EventThinking          EventType = "thinking"            // thinking/processing status
+	EventModelSwitch       EventType = "model_switch"        // agent CLI moved the turn to another model on its own (see ModelSwitch)
+	EventGoal              EventType = "goal"                // native persisted goal changed
 )
 
 // ModelSwitch describes a model change the agent CLI made without being asked
@@ -567,19 +578,21 @@ type Event struct {
 	PermissionRequiresReview bool
 	Goal                     *Goal // EventGoal; nil means cleared
 	Type                     EventType
+	TurnSource               TurnSource // provenance for turns emitted outside foreground Send
 	Content                  string
-	PartID                   string         // stable agent text-part ID, used to suppress replayed completed parts
-	TextPhase                string         // optional text boundary, e.g. "commentary" or "final_answer"
-	ToolName                 string         // populated for EventToolUse, EventPermissionRequest
-	ToolInput                string         // human-readable summary of tool input
-	ToolInputRaw             map[string]any // raw tool input (for EventPermissionRequest, used in allow response)
-	ToolResult               string         // populated for EventToolResult
-	ToolStatus               string         // optional status for EventToolResult (e.g. completed/failed)
-	ToolExitCode             *int           // optional exit code for EventToolResult
-	ToolSuccess              *bool          // optional success flag for EventToolResult
-	SessionID                string         // agent-managed session ID for conversation continuity
-	RequestID                string         // unique request ID for EventPermissionRequest
-	Questions                []UserQuestion // populated when ToolName == "AskUserQuestion"
+	PartID                   string          // stable agent text-part ID, used to suppress replayed completed parts
+	TextPhase                string          // optional text boundary, e.g. "commentary" or "final_answer"
+	ToolName                 string          // populated for EventToolUse, EventPermissionRequest
+	ToolInput                string          // human-readable summary of tool input
+	ToolInputRaw             map[string]any  // raw tool input (for EventPermissionRequest, used in allow response)
+	ToolResult               string          // populated for EventToolResult
+	ToolStatus               string          // optional status for EventToolResult (e.g. completed/failed)
+	ToolExitCode             *int            // optional exit code for EventToolResult
+	ToolSuccess              *bool           // optional success flag for EventToolResult
+	SessionID                string          // agent-managed session ID for conversation continuity
+	RequestID                string          // unique request ID for EventPermissionRequest
+	RequestResolved          <-chan struct{} // another frontend resolved this request
+	Questions                []UserQuestion  // populated when ToolName == "AskUserQuestion"
 	Done                     bool
 	ResultStatus             ResultStatus // terminal evidence; absent is unknown, not success
 	Error                    error

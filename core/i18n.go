@@ -736,6 +736,8 @@ const (
 	MsgBgDetailsButton           MsgKey = "bg_details_button"
 	MsgBgResultEmpty             MsgKey = "bg_result_empty"
 	MsgBgPermissionPrefix        MsgKey = "bg_permission_prefix"
+	MsgExternalPermissionPrefix  MsgKey = "external_permission_prefix"
+	MsgExternalUserInput         MsgKey = "external_user_input"
 	MsgBgMultiplePending         MsgKey = "bg_multiple_pending"
 	MsgBgSwitchOwnedByTask       MsgKey = "bg_switch_owned_by_task"
 
@@ -4893,6 +4895,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "⚠️ 背景任務 #%[1]d 需要權限。用 /bg allow %[1]d 允許，/bg deny %[1]d 拒絕，或 /fg %[2]d 切回。",
 		LangJapanese:           "⚠️ バックグラウンド #%[1]d が権限を要求しています。/bg allow %[1]d で許可、/bg deny %[1]d で拒否、/fg %[2]d で戻ります。",
 		LangSpanish:            "⚠️ La tarea #%[1]d necesita permiso. Usa /bg allow %[1]d para permitir, /bg deny %[1]d para denegar o /fg %[2]d para volver.",
+	},
+	MsgExternalPermissionPrefix: {
+		LangEnglish:            "⚠️ An external interactive task needs permission.",
+		LangChinese:            "⚠️ 一个外部交互任务需要权限。",
+		LangTraditionalChinese: "⚠️ 一個外部互動任務需要權限。",
+		LangJapanese:           "⚠️ 外部の対話型タスクが権限を要求しています。",
+		LangSpanish:            "⚠️ Una tarea interactiva externa necesita permiso.",
+	},
+	MsgExternalUserInput: {
+		LangEnglish:            "Codex terminal input: %s",
+		LangChinese:            "Codex 终端输入：%s",
+		LangTraditionalChinese: "Codex 終端輸入：%s",
+		LangJapanese:           "Codex ターミナルからの入力：%s",
+		LangSpanish:            "Entrada del terminal Codex: %s",
 	},
 	MsgBgMultiplePending: {
 		LangEnglish:            "Multiple background tasks are waiting for permission. Use `/bg allow <n>` or `/bg deny <n>`.",

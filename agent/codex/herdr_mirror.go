@@ -1,0 +1,142 @@
+package codex
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	internalherdr "github.com/chenhg5/cc-connect/agent/internal/herdr"
+	"github.com/google/uuid"
+)
+
+type herdrMirrorConfig struct {
+	Enabled bool
+	Owner   string
+	Project string
+}
+
+type herdrMirrorLease interface {
+	Close(context.Context) error
+}
+
+func newHerdrMirrorConfig(enabled bool, dataDir, project, inheritedOwner string) (herdrMirrorConfig, error) {
+	if !enabled {
+		return herdrMirrorConfig{}, nil
+	}
+	if owner := strings.TrimSpace(inheritedOwner); owner != "" {
+		return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project)}, nil
+	}
+	if strings.TrimSpace(dataDir) == "" {
+		return herdrMirrorConfig{}, fmt.Errorf("codex: herdr_mirror requires cc_data_dir")
+	}
+	owner, err := loadOrCreateMirrorOwner(dataDir)
+	if err != nil {
+		return herdrMirrorConfig{}, err
+	}
+	return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project)}, nil
+}
+
+func loadOrCreateMirrorOwner(dataDir string) (string, error) {
+	dir := filepath.Join(dataDir, "herdr")
+	path := filepath.Join(dir, "owner")
+	if data, err := os.ReadFile(path); err == nil {
+		if owner := strings.TrimSpace(string(data)); owner != "" {
+			return owner, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("codex: read herdr mirror owner: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("codex: create herdr mirror state: %w", err)
+	}
+	owner := uuid.NewString()
+	if err := os.WriteFile(path, []byte(owner), 0o600); err != nil {
+		return "", fmt.Errorf("codex: write herdr mirror owner: %w", err)
+	}
+	return owner, nil
+}
+
+func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL string) {
+	if !cfg.Enabled {
+		return
+	}
+	threadID := strings.TrimSpace(s.CurrentSessionID())
+	if threadID == "" {
+		return
+	}
+	bin, err := resolveCodexExecutable(s.cliBin)
+	if err != nil {
+		slog.Warn("codex herdr mirror: resolve CLI failed", "error", err)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mirrorMu.Lock()
+	s.mirrorStop = cancel
+	s.mirrorMu.Unlock()
+
+	threadKey := mirrorKey(threadID)
+	argv := append([]string{bin}, s.cliExtraArgs...)
+	argv = append(argv, "resume", threadID, "--remote", remoteURL)
+	spec := internalherdr.Spec{
+		Name: "cc-codex-" + threadKey + "-" + mirrorKey(uuid.NewString()),
+		Cwd:  s.workDir,
+		Argv: argv,
+		Labels: map[string]string{
+			"cc-connect.agent":   "codex",
+			"cc-connect.project": mirrorKey(cfg.Project),
+			"cc-connect.session": threadKey,
+		},
+	}
+	go s.ensureHerdrMirror(ctx, cfg.Owner, threadID, spec)
+}
+
+func (s *appServerSession) ensureHerdrMirror(ctx context.Context, owner, threadID string, spec internalherdr.Spec) {
+	lease, err := internalherdr.NewClient(owner).Ensure(ctx, spec)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("codex herdr mirror: ensure failed", "thread_id", threadID, "error", err)
+		}
+		return
+	}
+	s.mirrorMu.Lock()
+	if ctx.Err() != nil {
+		s.mirrorMu.Unlock()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_ = lease.Close(cleanupCtx)
+		return
+	}
+	s.mirror = lease
+	s.mirrorMu.Unlock()
+	slog.Info("codex herdr mirror ready", "thread_id", threadID, "terminal", lease.Address)
+}
+
+func (s *appServerSession) closeHerdrMirror() {
+	s.mirrorMu.Lock()
+	cancel := s.mirrorStop
+	lease := s.mirror
+	s.mirrorStop = nil
+	s.mirror = nil
+	s.mirrorMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if lease != nil {
+		ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := lease.Close(ctx); err != nil {
+			slog.Warn("codex herdr mirror: close failed", "error", err)
+		}
+	}
+}
+
+func mirrorKey(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:8])
+}

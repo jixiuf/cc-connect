@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/gorilla/websocket"
 )
 
 type rpcResponseEnvelope struct {
@@ -214,6 +217,7 @@ type appServerSession struct {
 
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
+	wsConn  *websocket.Conn
 	procMu  sync.Mutex
 	writeMu sync.Mutex
 
@@ -224,13 +228,17 @@ type appServerSession struct {
 
 	approvalsMu      sync.Mutex
 	pendingApprovals map[string]chan core.PermissionResult
+	approvalResolved map[string]chan struct{}
 
 	threadID atomic.Value
 	alive    atomic.Bool
 
-	closeOnce sync.Once
-	wg        sync.WaitGroup
-	readDone  chan struct{} // drain stdout before cmd.Wait closes its pipe
+	closeOnce  sync.Once
+	mirrorMu   sync.Mutex
+	mirror     herdrMirrorLease
+	mirrorStop context.CancelFunc
+	wg         sync.WaitGroup
+	readDone   chan struct{} // drain stdout before cmd.Wait closes its pipe
 
 	cardPreviews bool
 	// Only the notification reader mutates this per-item preview.
@@ -242,6 +250,7 @@ type appServerSession struct {
 	pendingMsgs  []string
 	currentTurn  string
 	turnRevision uint64 // terminal notifications can precede the turn/start response
+	turnSource   core.TurnSource
 	preambleSent bool
 
 	goal         *core.Goal
@@ -295,6 +304,7 @@ func newAppServerSession(ctx context.Context, cliBin string, cliExtraArgs []stri
 		cancel:                  cancel,
 		pending:                 make(map[int64]chan rpcResponseEnvelope),
 		pendingApprovals:        make(map[string]chan core.PermissionResult),
+		approvalResolved:        make(map[string]chan struct{}),
 		preambleSent:            resumeID != "" && resumeID != core.ContinueSession,
 	}
 	s.alive.Store(true)
@@ -336,6 +346,13 @@ func appServerListenURL(url string) string {
 }
 
 func (s *appServerSession) connect() error {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.url)), "unix://") {
+		return s.connectUnixWebSocket()
+	}
+	return s.connectStdio()
+}
+
+func (s *appServerSession) connectStdio() error {
 	args := []string{"app-server"}
 	// With url "stdio://" the session speaks JSON-RPC over the stdio pipes.
 	// Pass no --listen flag in that case: on codex 0.152+ a --listen value
@@ -406,6 +423,63 @@ func (s *appServerSession) connect() error {
 	return nil
 }
 
+// connectUnixWebSocket attaches to a managed app-server over its Unix-domain
+// WebSocket endpoint. The managed daemon owns its lifecycle; this session only
+// owns the client connection.
+func (s *appServerSession) connectUnixWebSocket() error {
+	socketPath, err := appServerUnixSocketPath(s.url, s.codexHome)
+	if err != nil {
+		return err
+	}
+
+	dialer := websocket.Dialer{
+		NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+		HandshakeTimeout: 10 * time.Second,
+	}
+	conn, resp, err := dialer.DialContext(s.ctx, "ws://localhost/rpc", http.Header{})
+	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return fmt.Errorf("codex app-server connect unix websocket %q: %w", socketPath, err)
+	}
+
+	s.procMu.Lock()
+	s.wsConn = conn
+	s.procMu.Unlock()
+	slog.Info("codex app-server session connected", "transport", "unix-websocket", "socket", socketPath)
+
+	s.wg.Add(1)
+	go s.readWebSocketLoop(conn)
+	return nil
+}
+
+func appServerUnixSocketPath(rawURL, codexHome string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "unix://") {
+		return "", fmt.Errorf("codex app-server: unsupported unix socket URL %q", rawURL)
+	}
+	path := trimmed[len("unix://"):]
+	if path == "" {
+		home := strings.TrimSpace(codexHome)
+		if home == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("codex app-server: resolve default socket home: %w", err)
+			}
+			home = filepath.Join(userHome, ".codex")
+		}
+		path = filepath.Join(home, "app-server-control", "app-server-control.sock")
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("codex app-server: unix socket path must be absolute: %q", path)
+	}
+	return filepath.Clean(path), nil
+}
+
 func (s *appServerSession) optOutNotificationMethods() []string {
 	skip := []string{
 		"command/exec/outputDelta",
@@ -429,6 +503,7 @@ func (s *appServerSession) initialize() error {
 		},
 		"capabilities": map[string]any{
 			"experimentalApi":           true,
+			"requiredHumanApproval":     true,
 			"optOutNotificationMethods": s.optOutNotificationMethods(),
 		},
 	}
@@ -637,11 +712,15 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	}
 
 	input := codexTurnInput(prompt, imagePaths)
+	clientUserMessageID := "cc-connect:" + strings.TrimSpace(messageID)
+	if clientUserMessageID == "cc-connect:" {
+		clientUserMessageID = fmt.Sprintf("cc-connect:%d", s.nextID.Add(1))
+	}
 
 	if activeTurn != "" {
-		return s.steerTurn(threadID, activeTurn, input)
+		return s.steerTurn(threadID, activeTurn, input, clientUserMessageID)
 	}
-	return s.startTurn(threadID, input, turnRevision)
+	return s.startTurn(threadID, input, turnRevision, clientUserMessageID)
 }
 
 // codexTurnInput builds the app-server input array for a prompt and its staged
@@ -662,10 +741,13 @@ func codexTurnInput(prompt string, imagePaths []string) []map[string]any {
 	return input
 }
 
-func (s *appServerSession) startTurn(threadID string, input []map[string]any, turnRevision uint64) error {
+func (s *appServerSession) startTurn(threadID string, input []map[string]any, turnRevision uint64, clientUserMessageID ...string) error {
 	params := map[string]any{
 		"threadId": threadID,
 		"input":    input,
+	}
+	if len(clientUserMessageID) > 0 && clientUserMessageID[0] != "" {
+		params["clientUserMessageId"] = clientUserMessageID[0]
 	}
 	if model := s.GetModel(); model != "" {
 		params["model"] = model
@@ -702,11 +784,14 @@ func (s *appServerSession) startTurn(threadID string, input []map[string]any, tu
 	return nil
 }
 
-func (s *appServerSession) steerTurn(threadID, expectedTurnID string, input []map[string]any) error {
+func (s *appServerSession) steerTurn(threadID, expectedTurnID string, input []map[string]any, clientUserMessageID ...string) error {
 	params := map[string]any{
 		"threadId":       threadID,
 		"expectedTurnId": expectedTurnID,
 		"input":          input,
+	}
+	if len(clientUserMessageID) > 0 && clientUserMessageID[0] != "" {
+		params["clientUserMessageId"] = clientUserMessageID[0]
 	}
 
 	var resp turnSteerResponse
@@ -718,6 +803,7 @@ func (s *appServerSession) steerTurn(threadID, expectedTurnID string, input []ma
 				// installed. Do not strand every later message on a stale ID;
 				// the next user message gets a normal turn/start instead.
 				s.currentTurn = ""
+				s.turnSource = ""
 				s.turnRevision++
 			}
 			s.stateMu.Unlock()
@@ -861,17 +947,24 @@ func (s *appServerSession) handleApprovalRequest(rawID json.RawMessage, method s
 	}
 
 	ch := make(chan core.PermissionResult, 1)
+	resolved := make(chan struct{})
 	s.approvalsMu.Lock()
+	if s.approvalResolved == nil {
+		s.approvalResolved = make(map[string]chan struct{})
+	}
 	s.pendingApprovals[requestID] = ch
+	s.approvalResolved[requestID] = resolved
 	s.approvalsMu.Unlock()
 
 	s.flushPendingAsThinking()
 	s.emit(core.Event{
-		Type:         core.EventPermissionRequest,
-		RequestID:    requestID,
-		ToolName:     toolName,
-		ToolInput:    toolInput,
-		ToolInputRaw: params,
+		Type:            core.EventPermissionRequest,
+		TurnSource:      s.currentTurnSource(),
+		RequestResolved: resolved,
+		RequestID:       requestID,
+		ToolName:        toolName,
+		ToolInput:       toolInput,
+		ToolInputRaw:    params,
 	})
 
 	go func() {
@@ -887,9 +980,13 @@ func (s *appServerSession) handleApprovalRequest(rawID json.RawMessage, method s
 		}
 		s.approvalsMu.Lock()
 		delete(s.pendingApprovals, requestID)
+		delete(s.approvalResolved, requestID)
 		s.approvalsMu.Unlock()
 
 		decision := "decline"
+		if result.Behavior == "resolved" {
+			return
+		}
 		if strings.EqualFold(result.Behavior, "allow") {
 			decision = "accept"
 		}
@@ -908,17 +1005,24 @@ func (s *appServerSession) handlePermissionsApproval(rawID json.RawMessage, para
 	}
 
 	ch := make(chan core.PermissionResult, 1)
+	resolved := make(chan struct{})
 	s.approvalsMu.Lock()
+	if s.approvalResolved == nil {
+		s.approvalResolved = make(map[string]chan struct{})
+	}
 	s.pendingApprovals[requestID] = ch
+	s.approvalResolved[requestID] = resolved
 	s.approvalsMu.Unlock()
 
 	s.flushPendingAsThinking()
 	s.emit(core.Event{
-		Type:         core.EventPermissionRequest,
-		RequestID:    requestID,
-		ToolName:     "Permissions",
-		ToolInput:    appServerJSON(params),
-		ToolInputRaw: params,
+		Type:            core.EventPermissionRequest,
+		TurnSource:      s.currentTurnSource(),
+		RequestResolved: resolved,
+		RequestID:       requestID,
+		ToolName:        "Permissions",
+		ToolInput:       appServerJSON(params),
+		ToolInputRaw:    params,
 	})
 
 	go func() {
@@ -934,8 +1038,12 @@ func (s *appServerSession) handlePermissionsApproval(rawID json.RawMessage, para
 		}
 		s.approvalsMu.Lock()
 		delete(s.pendingApprovals, requestID)
+		delete(s.approvalResolved, requestID)
 		s.approvalsMu.Unlock()
 
+		if result.Behavior == "resolved" {
+			return
+		}
 		if strings.EqualFold(result.Behavior, "allow") {
 			perms := params["permissions"]
 			if perms == nil {
@@ -976,18 +1084,25 @@ func (s *appServerSession) handleRequestUserInput(rawID json.RawMessage, paramsR
 
 	rawInput := appServerRequestUserInputRawInput(params)
 	ch := make(chan core.PermissionResult, 1)
+	resolved := make(chan struct{})
 	s.approvalsMu.Lock()
+	if s.approvalResolved == nil {
+		s.approvalResolved = make(map[string]chan struct{})
+	}
 	s.pendingApprovals[requestID] = ch
+	s.approvalResolved[requestID] = resolved
 	s.approvalsMu.Unlock()
 
 	s.flushPendingAsThinking()
 	s.emit(core.Event{
-		Type:         core.EventPermissionRequest,
-		RequestID:    requestID,
-		ToolName:     "AskUserQuestion",
-		ToolInput:    appServerJSON(rawInput),
-		ToolInputRaw: rawInput,
-		Questions:    questions,
+		Type:            core.EventPermissionRequest,
+		TurnSource:      s.currentTurnSource(),
+		RequestResolved: resolved,
+		RequestID:       requestID,
+		ToolName:        "AskUserQuestion",
+		ToolInput:       appServerJSON(rawInput),
+		ToolInputRaw:    rawInput,
+		Questions:       questions,
 	})
 
 	go func() {
@@ -1003,9 +1118,13 @@ func (s *appServerSession) handleRequestUserInput(rawID json.RawMessage, paramsR
 		}
 		s.approvalsMu.Lock()
 		delete(s.pendingApprovals, requestID)
+		delete(s.approvalResolved, requestID)
 		s.approvalsMu.Unlock()
 
 		response := appServerRequestUserInputResponseFromResult(params.Questions, result)
+		if result.Behavior == "resolved" {
+			return
+		}
 		_ = s.writeJSON(map[string]any{
 			"jsonrpc": "2.0", "id": rawID,
 			"result": response,
@@ -1134,6 +1253,10 @@ func (s *appServerSession) rejectPendingApprovals(err error) {
 		case ch <- core.PermissionResult{Behavior: "deny"}:
 		default:
 		}
+		if resolved := s.approvalResolved[id]; resolved != nil {
+			delete(s.approvalResolved, id)
+			close(resolved)
+		}
 	}
 }
 
@@ -1194,6 +1317,10 @@ func (s *appServerSession) Close() error {
 	var killErr error
 	var pid int
 	s.procMu.Lock()
+	if s.wsConn != nil {
+		_ = s.wsConn.Close()
+		s.wsConn = nil
+	}
 	if s.stdin != nil {
 		_ = s.stdin.Close()
 		s.stdin = nil
@@ -1224,6 +1351,7 @@ func (s *appServerSession) Close() error {
 	}
 
 	s.closeOnce.Do(func() {
+		s.closeHerdrMirror()
 		s.eventsMu.Lock()
 		defer s.eventsMu.Unlock()
 		s.eventsClosed = true
@@ -1245,38 +1373,7 @@ func (s *appServerSession) readLoop(r io.Reader) {
 		default:
 		}
 
-		var probe map[string]json.RawMessage
-		if err := json.Unmarshal(data, &probe); err != nil {
-			slog.Debug("codex app-server: invalid JSON", "error", err)
-			return nil
-		}
-
-		_, hasID := probe["id"]
-		_, hasMethod := probe["method"]
-
-		switch {
-		case hasID && !hasMethod:
-			// Response to one of our requests.
-			var resp rpcResponseEnvelope
-			if err := json.Unmarshal(data, &resp); err != nil {
-				slog.Debug("codex app-server: bad response envelope", "error", err)
-				return nil
-			}
-			s.handleResponse(resp)
-
-		case hasID && hasMethod:
-			// Server-initiated request that requires a response (e.g. approval).
-			s.handleServerRequest(probe)
-
-		default:
-			// Notification (no id).
-			var notif rpcNotificationEnvelope
-			if err := json.Unmarshal(data, &notif); err != nil {
-				slog.Debug("codex app-server: bad notification envelope", "error", err)
-				return nil
-			}
-			s.handleNotification(notif.Method, notif.Params)
-		}
+		s.handleRPCData(data)
 		return nil
 	})
 
@@ -1284,6 +1381,52 @@ func (s *appServerSession) readLoop(r io.Reader) {
 		err = io.EOF
 	}
 	s.finishTransport(fmt.Errorf("codex app-server connection closed: %w", err))
+}
+
+func (s *appServerSession) readWebSocketLoop(conn *websocket.Conn) {
+	defer s.wg.Done()
+	for {
+		messageType, data, err := conn.ReadMessage()
+		if err != nil {
+			if s.ctx.Err() == nil {
+				s.finishTransport(fmt.Errorf("codex app-server websocket closed: %w", err))
+			}
+			return
+		}
+		if messageType != websocket.TextMessage && messageType != websocket.BinaryMessage {
+			continue
+		}
+		s.handleRPCData(data)
+	}
+}
+
+func (s *appServerSession) handleRPCData(data []byte) {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		slog.Debug("codex app-server: invalid JSON", "error", err)
+		return
+	}
+
+	_, hasID := probe["id"]
+	_, hasMethod := probe["method"]
+	switch {
+	case hasID && !hasMethod:
+		var resp rpcResponseEnvelope
+		if err := json.Unmarshal(data, &resp); err != nil {
+			slog.Debug("codex app-server: bad response envelope", "error", err)
+			return
+		}
+		s.handleResponse(resp)
+	case hasID && hasMethod:
+		s.handleServerRequest(probe)
+	default:
+		var notif rpcNotificationEnvelope
+		if err := json.Unmarshal(data, &notif); err != nil {
+			slog.Debug("codex app-server: bad notification envelope", "error", err)
+			return
+		}
+		s.handleNotification(notif.Method, notif.Params)
+	}
 }
 
 func (s *appServerSession) stderrLoop(r io.Reader) {
@@ -1342,6 +1485,7 @@ func (s *appServerSession) finishTransport(err error) {
 	active := s.currentTurn != ""
 	if active {
 		s.currentTurn = ""
+		s.turnSource = ""
 		s.pendingMsgs = s.pendingMsgs[:0]
 		s.turnRevision++
 	}
@@ -1411,6 +1555,8 @@ func (s *appServerSession) previewDelta(raw json.RawMessage) {
 
 func (s *appServerSession) handleNotification(method string, paramsRaw json.RawMessage) {
 	switch method {
+	case "serverRequest/resolved":
+		s.handleServerRequestResolved(paramsRaw)
 	case "thread/goal/updated", "thread/goal/cleared":
 		s.handleGoalNotification(method, paramsRaw)
 	case "turn/started":
@@ -1508,6 +1654,35 @@ func (s *appServerSession) handleNotification(method string, paramsRaw json.RawM
 	}
 }
 
+// handleServerRequestResolved retires an approval replayed by a managed
+// app-server when another connected client resolved it first. The waiter is
+// released without sending a second response to the server.
+func (s *appServerSession) handleServerRequestResolved(paramsRaw json.RawMessage) {
+	var params struct {
+		ThreadID  string          `json:"threadId"`
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if json.Unmarshal(paramsRaw, &params) != nil || !s.acceptsThreadNotification("serverRequest/resolved", params.ThreadID) || len(params.RequestID) == 0 {
+		return
+	}
+	requestID := string(params.RequestID)
+	s.approvalsMu.Lock()
+	ch := s.pendingApprovals[requestID]
+	resolved := s.approvalResolved[requestID]
+	delete(s.pendingApprovals, requestID)
+	delete(s.approvalResolved, requestID)
+	s.approvalsMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- core.PermissionResult{Behavior: "resolved"}:
+		default:
+		}
+	}
+	if resolved != nil {
+		close(resolved)
+	}
+}
+
 func (s *appServerSession) acceptsThreadNotification(method, threadID string) bool {
 	currentThreadID := s.CurrentSessionID()
 	if threadID == "" || currentThreadID == "" || threadID == currentThreadID {
@@ -1544,7 +1719,18 @@ func (s *appServerSession) handleItemStarted(item map[string]any) {
 	}
 
 	switch itemType {
-	case "agentMessage", "reasoning", "userMessage", "plan", "hookPrompt", "contextCompaction":
+	case "userMessage":
+		clientID, _ := item["clientId"].(string)
+		if !strings.HasPrefix(clientID, "cc-connect:") {
+			if text := appServerUserMessageText(item["content"]); text != "" {
+				s.stateMu.Lock()
+				s.turnSource = core.TurnSourceExternalInteractive
+				s.stateMu.Unlock()
+				s.emit(core.Event{Type: core.EventExternalUserInput, TurnSource: core.TurnSourceExternalInteractive, Content: text})
+			}
+		}
+		return
+	case "agentMessage", "reasoning", "plan", "hookPrompt", "contextCompaction":
 		return
 	}
 
@@ -1855,6 +2041,30 @@ func appServerJSON(v any) string {
 	return s
 }
 
+func appServerUserMessageText(content any) string {
+	items, ok := content.([]any)
+	if !ok {
+		return ""
+	}
+	parts := make([]string, 0, len(items))
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok || item["type"] != "text" {
+			continue
+		}
+		if text, _ := item["text"].(string); strings.TrimSpace(text) != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (s *appServerSession) currentTurnSource() core.TurnSource {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.turnSource
+}
+
 func toInt(v any) (int, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -1894,6 +2104,7 @@ func (s *appServerSession) completeTurn() {
 		return
 	}
 	s.currentTurn = ""
+	s.turnSource = ""
 	s.turnRevision++
 	s.stateMu.Unlock()
 	s.flushPendingAsText()
@@ -1907,6 +2118,7 @@ func (s *appServerSession) failTurn(err error) bool {
 		return false
 	}
 	s.currentTurn = ""
+	s.turnSource = ""
 	s.turnRevision++
 	s.pendingMsgs = s.pendingMsgs[:0]
 	s.stateMu.Unlock()
@@ -2105,6 +2317,10 @@ func (s *appServerSession) abortTransport() {
 	}
 
 	s.procMu.Lock()
+	if s.wsConn != nil {
+		_ = s.wsConn.Close()
+		s.wsConn = nil
+	}
 	if s.stdin != nil {
 		_ = s.stdin.Close()
 		s.stdin = nil
@@ -2134,13 +2350,20 @@ func (s *appServerSession) writeJSON(v any) error {
 
 	s.procMu.Lock()
 	stdin := s.stdin
+	wsConn := s.wsConn
 	s.procMu.Unlock()
-	if stdin == nil {
+	if stdin == nil && wsConn == nil {
 		return fmt.Errorf("codex app-server connection is closed")
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if wsConn != nil {
+		if err := wsConn.WriteMessage(websocket.TextMessage, b); err != nil {
+			return fmt.Errorf("codex app-server websocket write: %w", err)
+		}
+		return nil
+	}
 	if _, err := stdin.Write(append(b, '\n')); err != nil {
 		return fmt.Errorf("codex app-server write: %w", err)
 	}

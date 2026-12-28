@@ -2004,12 +2004,21 @@ app_secret = "your-feishu-app-secret"
 #                                      # 在 Codex 配置中定义；替代旧式沙箱选项，不改变审批策略。
 # Requires a Codex version that confirms activePermissionProfile; see docs/usage.md.
 # 需要支持 activePermissionProfile 的 Codex 版本；详见 docs/usage.zh-CN.md。
+# app_server_url = "stdio://"
+# Connect to the managed Codex app-server over its default Unix socket, or an
+# explicit absolute socket. The daemon must already be running.
+# 连接已运行的 Codex 托管 app-server：使用默认 Unix socket，或指定绝对路径。
+# app_server_url = "unix://"
+# app_server_url = "unix:///absolute/path/to/app-server.sock"
+# Open the same Codex thread in a Herdr Core terminal. Requires hc, a running
+# managed Codex daemon, and a unix:// app_server_url.
+# 在 Herdr Core 终端中打开同一个 Codex thread；需要 hc 和已运行的 Codex daemon。
+# herdr_mirror = true
 #
 # Optional: allow Codex artifact skills to discover an installed managed
 # workspace runtime. Disabled by default. Requires app_server over local stdio.
 # 可选：让 Codex 文档和表格技能找到本机已安装的托管运行时。默认关闭，
 # 仅支持 app_server 的本机 stdio 连接。
-# app_server_url = "stdio://"
 # workspace_dependencies = true
 # Optional override: defaults to CODEX_PRIMARY_RUNTIME or
 # ~/.cache/codex-runtimes/codex-primary-runtime.
