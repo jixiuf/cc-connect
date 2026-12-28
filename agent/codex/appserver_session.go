@@ -230,8 +230,11 @@ type appServerSession struct {
 	pendingApprovals map[string]chan core.PermissionResult
 	approvalResolved map[string]chan struct{}
 
-	threadID atomic.Value
-	alive    atomic.Bool
+	threadID      atomic.Value
+	alive         atomic.Bool
+	freshThread   bool
+	threadNameMu  sync.Mutex
+	threadNameSet bool
 
 	closeOnce   sync.Once
 	mirrorMu    sync.Mutex
@@ -306,6 +309,7 @@ func newAppServerSession(ctx context.Context, cliBin string, cliExtraArgs []stri
 		pending:                 make(map[int64]chan rpcResponseEnvelope),
 		pendingApprovals:        make(map[string]chan core.PermissionResult),
 		approvalResolved:        make(map[string]chan struct{}),
+		freshThread:             resumeID == "" || resumeID == core.ContinueSession,
 		preambleSent:            resumeID != "" && resumeID != core.ContinueSession,
 	}
 	s.alive.Store(true)

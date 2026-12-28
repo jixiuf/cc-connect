@@ -1,10 +1,14 @@
 package codex
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestHerdrMirrorNameIsValidAndUnique(t *testing.T) {
@@ -84,5 +88,70 @@ func TestHerdrMirrorTitleUsesFirstSentenceAndUnicodeRunes(t *testing.T) {
 		if got := herdrMirrorTitle(tt.in); got != tt.want {
 			t.Errorf("herdrMirrorTitle(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestCodexThreadTitleCompactsWhitespaceAndUnicodeRunes(t *testing.T) {
+	long := strings.Repeat("界", 70)
+	if got := codexThreadTitle("  修复标题\n  并补测试  "); got != "修复标题 并补测试" {
+		t.Fatalf("codexThreadTitle() = %q", got)
+	}
+	if got := []rune(codexThreadTitle(long)); len(got) != 64 {
+		t.Fatalf("title runes = %d, want 64", len(got))
+	}
+}
+
+func TestSetSessionDisplayNameNamesOnlyFreshCodexThreadOnce(t *testing.T) {
+	requests := make(chan clientRequestProbe, 2)
+	s := &appServerSession{
+		ctx:         context.Background(),
+		pending:     make(map[int64]chan rpcResponseEnvelope),
+		freshThread: true,
+	}
+	s.threadID.Store("thread-new")
+	s.stdin = transportTestWriter(func(p []byte) (int, error) {
+		var req clientRequestProbe
+		if err := json.Unmarshal(p, &req); err != nil {
+			return 0, err
+		}
+		requests <- req
+		s.handleResponse(rpcResponseEnvelope{ID: int64(req.ID.(float64)), Result: json.RawMessage(`{}`)})
+		return len(p), nil
+	})
+
+	s.SetSessionDisplayName("  真实问题\n第二行  ")
+	select {
+	case req := <-requests:
+		if req.Method != "thread/name/set" {
+			t.Fatalf("method = %q", req.Method)
+		}
+		if req.Params["threadId"] != "thread-new" || req.Params["name"] != "真实问题 第二行" {
+			t.Fatalf("params = %#v", req.Params)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for thread/name/set")
+	}
+
+	s.SetSessionDisplayName("later message")
+	select {
+	case req := <-requests:
+		t.Fatalf("unexpected second request: %#v", req)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSetSessionDisplayNameDoesNotRenameResumedCodexThread(t *testing.T) {
+	writes := make(chan struct{}, 1)
+	s := &appServerSession{ctx: context.Background(), pending: make(map[int64]chan rpcResponseEnvelope)}
+	s.threadID.Store("thread-old")
+	s.stdin = transportTestWriter(func(p []byte) (int, error) {
+		writes <- struct{}{}
+		return len(p), nil
+	})
+	s.SetSessionDisplayName("do not rename")
+	select {
+	case <-writes:
+		t.Fatal("resumed thread was renamed")
+	case <-time.After(50 * time.Millisecond):
 	}
 }

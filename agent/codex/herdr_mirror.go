@@ -148,19 +148,48 @@ func (s *appServerSession) ensureHerdrMirror(ctx context.Context, owner, threadI
 
 func (s *appServerSession) SetSessionDisplayName(name string) {
 	title := herdrMirrorTitle(name)
-	if title == "" {
+	if title != "" {
+		s.mirrorMu.Lock()
+		if s.mirrorTitle == "" {
+			s.mirrorTitle = title
+			lease := s.mirror
+			s.mirrorMu.Unlock()
+			if lease != nil {
+				go s.setHerdrMirrorTitle(lease, title)
+			}
+		} else {
+			s.mirrorMu.Unlock()
+		}
+	}
+
+	threadTitle := codexThreadTitle(name)
+	if threadTitle == "" || !s.claimFreshThreadName() {
 		return
 	}
-	s.mirrorMu.Lock()
-	if s.mirrorTitle != "" {
-		s.mirrorMu.Unlock()
+	go s.setCodexThreadName(threadTitle)
+}
+
+func (s *appServerSession) claimFreshThreadName() bool {
+	s.threadNameMu.Lock()
+	defer s.threadNameMu.Unlock()
+	if !s.freshThread || s.threadNameSet {
+		return false
+	}
+	s.threadNameSet = true
+	return true
+}
+
+func (s *appServerSession) setCodexThreadName(name string) {
+	threadID := s.CurrentSessionID()
+	if threadID == "" {
+		slog.Warn("codex thread name: thread id is empty")
 		return
 	}
-	s.mirrorTitle = title
-	lease := s.mirror
-	s.mirrorMu.Unlock()
-	if lease != nil {
-		go s.setHerdrMirrorTitle(lease, title)
+	if err := s.requestWithTimeout("thread/name/set", map[string]any{
+		"threadId": threadID,
+		"name":     name,
+	}, &struct{}{}, 5*time.Second); err != nil {
+		slog.Warn("codex thread name: set failed", "thread_id", threadID, "error", err)
 	}
 }
 
@@ -185,6 +214,15 @@ func herdrMirrorTitle(prompt string) string {
 	runes := []rune(text)
 	if len(runes) > 15 {
 		text = string(runes[:15])
+	}
+	return strings.TrimSpace(text)
+}
+
+func codexThreadTitle(prompt string) string {
+	text := strings.Join(strings.Fields(prompt), " ")
+	runes := []rune(text)
+	if len(runes) > 64 {
+		text = string(runes[:64])
 	}
 	return strings.TrimSpace(text)
 }
