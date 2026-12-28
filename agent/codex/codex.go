@@ -112,10 +112,12 @@ func New(opts map[string]any) (core.Agent, error) {
 	}
 	herdrOwner, _ := opts["herdr_mirror_owner"].(string)
 	herdrProject, _ := opts["herdr_mirror_project"].(string)
+	herdrSpace, _ := opts["herdr_mirror_space"].(string)
+	herdrTab, _ := opts["herdr_mirror_tab"].(string)
 	if strings.TrimSpace(herdrProject) != "" {
 		ccProject = herdrProject
 	}
-	herdrMirror, err := newHerdrMirrorConfig(herdrMirrorEnabled, ccDataDir, ccProject, herdrOwner)
+	herdrMirror, err := newHerdrMirrorConfig(herdrMirrorEnabled, ccDataDir, ccProject, herdrOwner, herdrSpace, herdrTab)
 	if err != nil {
 		return nil, err
 	}
@@ -964,6 +966,12 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 		opts["herdr_mirror"] = true
 		opts["herdr_mirror_owner"] = a.herdrMirror.Owner
 		opts["herdr_mirror_project"] = a.herdrMirror.Project
+		if a.herdrMirror.Space != "" {
+			opts["herdr_mirror_space"] = a.herdrMirror.Space
+		}
+		if a.herdrMirror.Tab != "" {
+			opts["herdr_mirror_tab"] = a.herdrMirror.Tab
+		}
 	}
 	return opts
 }

@@ -2014,6 +2014,12 @@ app_secret = "your-feishu-app-secret"
 # managed Codex daemon, and a unix:// app_server_url.
 # 在 Herdr Core 终端中打开同一个 Codex thread；需要 hc 和已运行的 Codex daemon。
 # herdr_mirror = true
+# Optional Herdr App/Herdrel placement labels. Setting space makes the mirror
+# appear automatically; omit tab to let Herdr create a new tab.
+# 可选的 Herdr App/Herdrel 展示标签。设置 space 后镜像会自动出现；
+# 省略 tab 时由 Herdr 自动创建新 tab。
+# herdr_mirror_space = "cc-connect"
+# herdr_mirror_tab = "codex"
 #
 # Optional: allow Codex artifact skills to discover an installed managed
 # workspace runtime. Disabled by default. Requires app_server over local stdio.

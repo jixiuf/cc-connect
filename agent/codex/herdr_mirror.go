@@ -19,18 +19,25 @@ type herdrMirrorConfig struct {
 	Enabled bool
 	Owner   string
 	Project string
+	Space   string
+	Tab     string
 }
 
 type herdrMirrorLease interface {
 	Close(context.Context) error
 }
 
-func newHerdrMirrorConfig(enabled bool, dataDir, project, inheritedOwner string) (herdrMirrorConfig, error) {
+func newHerdrMirrorConfig(enabled bool, dataDir, project, inheritedOwner, space, tab string) (herdrMirrorConfig, error) {
 	if !enabled {
 		return herdrMirrorConfig{}, nil
 	}
+	space = strings.TrimSpace(space)
+	tab = strings.TrimSpace(tab)
+	if tab != "" && space == "" {
+		return herdrMirrorConfig{}, fmt.Errorf("codex: herdr_mirror_tab requires herdr_mirror_space")
+	}
 	if owner := strings.TrimSpace(inheritedOwner); owner != "" {
-		return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project)}, nil
+		return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project), Space: space, Tab: tab}, nil
 	}
 	if strings.TrimSpace(dataDir) == "" {
 		return herdrMirrorConfig{}, fmt.Errorf("codex: herdr_mirror requires cc_data_dir")
@@ -39,7 +46,7 @@ func newHerdrMirrorConfig(enabled bool, dataDir, project, inheritedOwner string)
 	if err != nil {
 		return herdrMirrorConfig{}, err
 	}
-	return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project)}, nil
+	return herdrMirrorConfig{Enabled: true, Owner: owner, Project: strings.TrimSpace(project), Space: space, Tab: tab}, nil
 }
 
 func loadOrCreateMirrorOwner(dataDir string) (string, error) {
@@ -83,15 +90,22 @@ func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL str
 	threadKey := mirrorKey(threadID)
 	argv := append([]string{bin}, s.cliExtraArgs...)
 	argv = append(argv, "resume", threadID, "--remote", remoteURL)
+	labels := map[string]string{
+		"cc-connect.agent":   "codex",
+		"cc-connect.project": mirrorKey(cfg.Project),
+		"cc-connect.session": threadKey,
+	}
+	if cfg.Space != "" {
+		labels["herdr.space"] = cfg.Space
+	}
+	if cfg.Tab != "" {
+		labels["herdr.tab"] = cfg.Tab
+	}
 	spec := internalherdr.Spec{
-		Name: herdrMirrorName(threadID),
-		Cwd:  s.workDir,
-		Argv: argv,
-		Labels: map[string]string{
-			"cc-connect.agent":   "codex",
-			"cc-connect.project": mirrorKey(cfg.Project),
-			"cc-connect.session": threadKey,
-		},
+		Name:   herdrMirrorName(threadID),
+		Cwd:    s.workDir,
+		Argv:   argv,
+		Labels: labels,
 	}
 	go s.ensureHerdrMirror(ctx, cfg.Owner, threadID, spec)
 }
