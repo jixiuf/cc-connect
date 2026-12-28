@@ -233,12 +233,13 @@ type appServerSession struct {
 	threadID atomic.Value
 	alive    atomic.Bool
 
-	closeOnce  sync.Once
-	mirrorMu   sync.Mutex
-	mirror     herdrMirrorLease
-	mirrorStop context.CancelFunc
-	wg         sync.WaitGroup
-	readDone   chan struct{} // drain stdout before cmd.Wait closes its pipe
+	closeOnce   sync.Once
+	mirrorMu    sync.Mutex
+	mirror      herdrMirrorLease
+	mirrorStop  context.CancelFunc
+	mirrorTitle string
+	wg          sync.WaitGroup
+	readDone    chan struct{} // drain stdout before cmd.Wait closes its pipe
 
 	cardPreviews bool
 	// Only the notification reader mutates this per-item preview.
@@ -686,7 +687,7 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	if !s.alive.Load() {
 		return fmt.Errorf("session is closed")
 	}
-
+	userPrompt := prompt
 	if len(files) > 0 {
 		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
 		prompt = core.AppendFileRefs(prompt, filePaths)
@@ -717,10 +718,16 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 		clientUserMessageID = fmt.Sprintf("cc-connect:%d", s.nextID.Add(1))
 	}
 
+	var sendErr error
 	if activeTurn != "" {
-		return s.steerTurn(threadID, activeTurn, input, clientUserMessageID)
+		sendErr = s.steerTurn(threadID, activeTurn, input, clientUserMessageID)
+	} else {
+		sendErr = s.startTurn(threadID, input, turnRevision, clientUserMessageID)
 	}
-	return s.startTurn(threadID, input, turnRevision, clientUserMessageID)
+	if sendErr == nil {
+		s.updateHerdrMirrorTitle(userPrompt)
+	}
+	return sendErr
 }
 
 // codexTurnInput builds the app-server input array for a prompt and its staged

@@ -25,6 +25,7 @@ type herdrMirrorConfig struct {
 
 type herdrMirrorLease interface {
 	Close(context.Context) error
+	SetLabels(context.Context, map[string]string) error
 }
 
 func newHerdrMirrorConfig(enabled bool, dataDir, project, inheritedOwner, space, tab string) (herdrMirrorConfig, error) {
@@ -109,9 +110,13 @@ func mirrorLabels(cfg herdrMirrorConfig, threadID string) map[string]string {
 		labels["herdr.space"] = cfg.Space
 		labels["herdrel.group"] = cfg.Space
 	}
-	if cfg.Tab != "" {
-		labels["herdr.tab"] = cfg.Tab
-		labels["herdrel.name"] = cfg.Tab
+	tab := cfg.Tab
+	if tab == "" {
+		tab = "codex-" + mirrorKey(threadID)[:12]
+	}
+	if cfg.Space != "" {
+		labels["herdr.tab"] = tab
+		labels["herdrel.name"] = tab
 	}
 	return labels
 }
@@ -133,8 +138,55 @@ func (s *appServerSession) ensureHerdrMirror(ctx context.Context, owner, threadI
 		return
 	}
 	s.mirror = lease
+	title := s.mirrorTitle
 	s.mirrorMu.Unlock()
+	if title != "" {
+		s.setHerdrMirrorTitle(lease, title)
+	}
 	slog.Info("codex herdr mirror ready", "thread_id", threadID, "terminal", lease.Address)
+}
+
+func (s *appServerSession) updateHerdrMirrorTitle(prompt string) {
+	title := herdrMirrorTitle(prompt)
+	if title == "" {
+		return
+	}
+	s.mirrorMu.Lock()
+	if s.mirrorTitle != "" {
+		s.mirrorMu.Unlock()
+		return
+	}
+	s.mirrorTitle = title
+	lease := s.mirror
+	s.mirrorMu.Unlock()
+	if lease != nil {
+		go s.setHerdrMirrorTitle(lease, title)
+	}
+}
+
+func (s *appServerSession) setHerdrMirrorTitle(lease herdrMirrorLease, title string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := lease.SetLabels(ctx, map[string]string{
+		"herdr.tab": title, "herdrel.name": title,
+	}); err != nil {
+		slog.Warn("codex herdr mirror: set title failed", "error", err)
+	}
+}
+
+func herdrMirrorTitle(prompt string) string {
+	text := strings.TrimSpace(prompt)
+	if text == "" {
+		return ""
+	}
+	if index := strings.IndexAny(text, "\r\n。！？!?."); index >= 0 {
+		text = strings.TrimSpace(text[:index])
+	}
+	runes := []rune(text)
+	if len(runes) > 15 {
+		text = string(runes[:15])
+	}
+	return strings.TrimSpace(text)
 }
 
 func (s *appServerSession) closeHerdrMirror() {

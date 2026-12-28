@@ -58,3 +58,31 @@ func TestStartHerdrMirrorWritesHerdrAndHerdrelPlacementLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestMirrorLabelsUseNonEmptyThreadFallback(t *testing.T) {
+	labels := mirrorLabels(herdrMirrorConfig{Project: "code", Space: "feishu"}, "thread-1")
+	if labels["herdr.tab"] == "" || labels["herdrel.name"] == "" {
+		t.Fatalf("fallback labels must be nonempty: %#v", labels)
+	}
+	if labels["herdr.tab"] != labels["herdrel.name"] {
+		t.Fatalf("fallback labels differ: %#v", labels)
+	}
+}
+
+func TestHerdrMirrorTitleUsesFirstSentenceAndUnicodeRunes(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"  修复登录问题。然后补测试", "修复登录问题"},
+		{"first line\nsecond line", "first line"},
+		{"First sentence. Second sentence.", "First sentence"},
+		{"12345678901234567890", "123456789012345"},
+		{"这是一个超过十五个汉字的标题用于测试截断", "这是一个超过十五个汉字的标题用"},
+		{"   ", ""},
+	}
+	for _, tt := range tests {
+		if got := herdrMirrorTitle(tt.in); got != tt.want {
+			t.Errorf("herdrMirrorTitle(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

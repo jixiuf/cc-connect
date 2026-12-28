@@ -147,6 +147,43 @@ func TestCloseKillsAndRemovesVerifiedLease(t *testing.T) {
 	}
 }
 
+func TestLeaseSetLabelsUsesAddressAndSortedUTF8Values(t *testing.T) {
+	terminal := ownedTerminal()
+	var calls [][]string
+	c := testClient(func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return terminalBytes(terminal), nil, nil
+	})
+	lease := leaseFor(c, terminal)
+	if err := lease.SetLabels(context.Background(), map[string]string{
+		"herdrel.name": "修复登录问题", "herdr.tab": "修复登录问题",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"get", "--json", "t9"},
+		{"label", "--json", "t9", "herdr.tab=修复登录问题", "herdrel.name=修复登录问题"},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls = %#v, want %#v", calls, want)
+	}
+}
+
+func TestEnsureAdoptsAfterPresentationLabelsChange(t *testing.T) {
+	terminal := ownedTerminal()
+	terminal.Labels["herdr.tab"] = "用户重命名"
+	terminal.Labels["herdrel.name"] = "用户重命名"
+	spec := ownedSpec()
+	spec.Labels["herdr.tab"] = "initial"
+	spec.Labels["herdrel.name"] = "initial"
+	c := testClient(func(context.Context, ...string) ([]byte, []byte, error) {
+		return terminalBytes(terminal), nil, nil
+	})
+	if _, err := c.Ensure(context.Background(), spec); err != nil {
+		t.Fatalf("presentation label change should not lose lease: %v", err)
+	}
+}
+
 func TestEnsureCancellationCompensatesCreatedTerminal(t *testing.T) {
 	spec := ownedSpec()
 	terminal := ownedTerminal()

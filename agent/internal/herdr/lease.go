@@ -149,6 +149,34 @@ func (l *Lease) Close(ctx context.Context) error {
 	return nil
 }
 
+// SetLabels updates presentation metadata on the terminal while preserving
+// the address- and nonce-based lease identity. Empty values remove labels.
+func (l *Lease) SetLabels(ctx context.Context, labels map[string]string) error {
+	if l == nil || l.client == nil {
+		return errors.New("herdr: invalid lease")
+	}
+	terminal, err := l.client.get(ctx, l.Address)
+	if err != nil {
+		return fmt.Errorf("herdr: verify lease before label: %w", err)
+	}
+	if !l.matches(terminal) {
+		return fmt.Errorf("%w: %s", ErrLeaseLost, l.Address)
+	}
+	args := []string{"label", "--json", l.Address}
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		args = append(args, key+"="+labels[key])
+	}
+	if _, stderr, err := l.client.runner.Run(ctx, args...); err != nil {
+		return commandError("label", stderr, err)
+	}
+	return nil
+}
+
 func (c *Client) validate(spec Spec) error {
 	if strings.TrimSpace(c.Owner) == "" {
 		return errors.New("herdr: owner is required")
@@ -200,6 +228,9 @@ func (c *Client) leaseFrom(terminal terminalJSON, spec Spec, runNonce string) (*
 func containsLabels(got, want map[string]string) bool {
 	for key, value := range want {
 		if key == managedLabel || key == ownerLabel || key == runLabel {
+			continue
+		}
+		if strings.HasPrefix(key, "herdr.") || strings.HasPrefix(key, "herdrel.") {
 			continue
 		}
 		if got[key] != value {
