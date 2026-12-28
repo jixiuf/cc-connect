@@ -137,8 +137,14 @@ func TestAppServerSession_UsesConfiguredCommandAndArguments(t *testing.T) {
 		switch record.Method {
 		case "thread/start":
 			starts++
+			if record.Params["cwd"] != dir {
+				t.Fatalf("thread/start cwd = %v, want %q", record.Params["cwd"], dir)
+			}
 		case "thread/resume":
 			resumes++
+			if record.Params["cwd"] != dir {
+				t.Fatalf("thread/resume cwd = %v, want %q", record.Params["cwd"], dir)
+			}
 		case "turn/start":
 			turns++
 			if record.Params["effort"] != "high" {

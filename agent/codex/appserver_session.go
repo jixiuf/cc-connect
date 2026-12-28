@@ -521,17 +521,14 @@ func (s *appServerSession) initialize() error {
 
 // ensureThread starts or resumes a thread and checks that its configured permission profile took effect.
 func (s *appServerSession) ensureThread(resumeID string) error {
+	cwd, err := s.threadRequestCwd()
+	if err != nil {
+		return err
+	}
 	if resumeID != "" && resumeID != core.ContinueSession {
 		params := s.threadRequestParams()
 		params["threadId"] = resumeID
-		// Without an override, Codex restores the thread's saved directory.
-		// Keep that behavior for the default work_dir. The subprocess already
-		// runs in workDir, so passing a relative path would apply it twice.
-		if dir := s.GetWorkDir(); dir != "" && dir != "." {
-			cwd, err := filepath.Abs(dir)
-			if err != nil {
-				return fmt.Errorf("codex app-server: resolve resume directory: %w", err)
-			}
+		if cwd != "" {
 			params["cwd"] = cwd
 		}
 		// cc-connect only needs the thread metadata; without this Codex
@@ -560,6 +557,9 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 
 	var resp threadStartResponse
 	params := s.threadRequestParams()
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
 	if s.workspaceDependenciesEnabled() {
 		params["dynamicTools"] = workspaceDependenciesDynamicTools()
 	}
@@ -576,6 +576,18 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 	s.threadID.Store(resp.Thread.ID)
 	slog.Info("codex app-server thread started", "thread_id", resp.Thread.ID)
 	return nil
+}
+
+func (s *appServerSession) threadRequestCwd() (string, error) {
+	dir := strings.TrimSpace(s.GetWorkDir())
+	if dir == "" || dir == "." {
+		return "", nil
+	}
+	cwd, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("codex app-server: resolve thread directory: %w", err)
+	}
+	return cwd, nil
 }
 
 // validatePermissionProfile rejects ignored or replaced profiles, including older servers that do not support the field.
