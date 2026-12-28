@@ -84,7 +84,7 @@ func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL str
 	argv := append([]string{bin}, s.cliExtraArgs...)
 	argv = append(argv, "resume", threadID, "--remote", remoteURL)
 	spec := internalherdr.Spec{
-		Name: "cc-codex-" + threadKey + "-" + mirrorKey(uuid.NewString()),
+		Name: herdrMirrorName(threadID),
 		Cwd:  s.workDir,
 		Argv: argv,
 		Labels: map[string]string{
@@ -139,4 +139,9 @@ func (s *appServerSession) closeHerdrMirror() {
 func mirrorKey(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:8])
+}
+
+func herdrMirrorName(threadID string) string {
+	const keyLength = 12
+	return "ccx-" + mirrorKey(threadID)[:keyLength] + "-" + mirrorKey(uuid.NewString())[:keyLength]
 }
