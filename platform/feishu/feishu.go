@@ -181,6 +181,7 @@ type Platform struct {
 	groupReplyAll              bool
 	skipWhenMentionOthers      bool
 	groupReplyAllChats         map[string]struct{}
+	triggerOnMention           map[string]struct{}
 	respondToAtEveryoneAndHere bool
 	shareSessionInChannel      bool
 	threadIsolation            bool
@@ -599,6 +600,10 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 	if err != nil {
 		return nil, fmt.Errorf("%s: invalid group_reply_all_chats: %w", name, err)
 	}
+	triggerOnMention, err := parseChatIDList(opts["trigger_on_mention"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: invalid trigger_on_mention: %w", name, err)
+	}
 	// require_mention = false is equivalent to group_reply_all = true:
 	// both mean "respond to all group messages without needing an @mention".
 	if v, ok := opts["require_mention"].(bool); ok && !v {
@@ -799,6 +804,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		groupReplyAll:              groupReplyAll,
 		skipWhenMentionOthers:      skipWhenMentionOthers,
 		groupReplyAllChats:         groupReplyAllChats,
+		triggerOnMention:           triggerOnMention,
 		respondToAtEveryoneAndHere: respondToAtEveryoneAndHere,
 		shareSessionInChannel:      shareSessionInChannel,
 		threadIsolation:            threadIsolation,
@@ -2515,6 +2521,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 		"skip_when_mention_others", p.skipWhenMentionOthers,
 		"group_reply_all", groupReplyAllForChat,
 		"group_reply_all_chats", len(p.groupReplyAllChats),
+		"trigger_on_mention", len(p.triggerOnMention),
 		"thread_isolation", p.threadIsolation,
 		"thread_isolation_for_chat", p.threadIsolationForChat(chatID),
 	)
@@ -2523,32 +2530,34 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	// thread set; sessionKey is also used downstream for dispatch.
 	sessionKey := p.makeSessionKey(msg, chatID, userID)
 	botOpenID := p.getBotOpenID()
-	filterActive := botOpenID != "" || p.IsGroupFilterDegraded()
+	filterActive := botOpenID != "" || p.IsGroupFilterDegraded() || len(p.triggerOnMention) > 0
 	botMentioned := botOpenID != "" && isBotMentioned(msg.Mentions, botOpenID)
-	if msgType == "interactive" && (chatType != "group" || !botMentioned) {
+	targetMentioned := isConfiguredMentioned(msg.Mentions, p.triggerOnMention)
+	triggerMentioned := botMentioned || targetMentioned
+	if msgType == "interactive" && (chatType != "group" || !triggerMentioned) {
 		return nil
 	}
 	atEveryone := p.respondToAtEveryoneAndHere && msg.Content != nil && strings.Contains(*msg.Content, "@_all")
 	threadIsolationForChat := p.threadIsolationForChat(chatID)
 	holdScoped := threadIsolationForChat && isThreadSessionKey(sessionKey) && p.attachmentWaitMentionEnabled()
 	legacyThreadAttachment := chatType == "group" && !groupReplyAllForChat && filterActive &&
-		!botMentioned && !atEveryone && threadIsolationForChat && isAttachmentMsgType(msgType) &&
+		!triggerMentioned && !atEveryone && threadIsolationForChat && isAttachmentMsgType(msgType) &&
 		p.isActiveThreadSession(sessionKey)
 	// In a chat of one person and this bot every message is addressed to the
 	// bot, so it needs no @ -- unless it @-mentions somebody else, which says
 	// it is meant for them. Only asked when the mention filter would
 	// otherwise drop the message, and never while the filter is degraded.
 	soloChat := chatType == "group" && p.soloChatReplyAll && !groupReplyAllForChat && botOpenID != "" &&
-		!botMentioned && !atEveryone && len(msg.Mentions) == 0 && !legacyThreadAttachment &&
+		!triggerMentioned && !atEveryone && len(msg.Mentions) == 0 && !legacyThreadAttachment &&
 		(!holdScoped || !canStageAttachment(msgType)) &&
 		core.AllowList(p.allowFromForChat(chatID), userID) && p.chatAllowed(chatID) && p.isSoloChat(chatID)
-	triggered := botMentioned || atEveryone || soloChat
+	triggered := triggerMentioned || atEveryone || soloChat
 
 	// When group_reply_all is enabled, optionally let another bot own messages
 	// that explicitly mention someone else. An empty botOpenID is deliberately
 	// fail-closed here: enabling this option while bot discovery is unavailable
 	// drops all mentioned group messages rather than letting this bot compete.
-	if shouldSkipMentionedOthers(chatType, groupReplyAllForChat, p.skipWhenMentionOthers, len(msg.Mentions), botMentioned) {
+	if shouldSkipMentionedOthers(chatType, groupReplyAllForChat, p.skipWhenMentionOthers, len(msg.Mentions), triggerMentioned) {
 		slog.Debug(p.tag()+": skipping group message that mentions others only",
 			"chat_id", chatID, "message_id", messageID)
 		return nil
@@ -2561,7 +2570,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	var strictStage *strictStageLease
 	nextContent := p.attachmentWaitNextEnabled() && userID != "" && p.nextContentMessage(msgType, stringValue(msg.Content), msg.Mentions)
 	stagedCandidate := false
-	if nextContent && chatType == "group" && !botMentioned && !atEveryone && len(msg.Mentions) == 0 &&
+	if nextContent && chatType == "group" && !triggerMentioned && !atEveryone && len(msg.Mentions) == 0 &&
 		p.chatAllowed(chatID) && core.AllowList(p.allowFromForChat(chatID), userID) {
 		stagedCandidate = p.hasStagedAttachments(sessionKey, userID)
 		if stagedCandidate {
@@ -2595,7 +2604,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	// emit a periodic warning, instead of failing open.
 	stageAttachmentOnly := false
 	if chatType == "group" && !groupReplyAllForChat && filterActive {
-		if !botMentioned {
+		if !triggerMentioned {
 			switch {
 			// Feishu @all sends {"text":"@_all"} with 0 mentions.
 			case atEveryone:
@@ -2661,7 +2670,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 		// overheard via group_reply_all are dropped silently — replying to
 		// every unauthorized group member would flood the chat, and the
 		// unauthorized-chat branch above is silent for the same reason.
-		if chatType != "group" || isBotMentioned(msg.Mentions, p.getBotOpenID()) {
+		if chatType != "group" || triggerMentioned {
 			p.replyUnauthorizedAccess(ctx, replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey})
 		}
 		return nil
@@ -2739,13 +2748,13 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 			staged = p.takeStagedAttachments(sessionKey, userID)
 		}
 		if stagedCandidate && len(staged) == 0 && chatType == "group" &&
-			!botMentioned && !atEveryone && !soloChat && !groupReplyAllForChat {
+			!triggerMentioned && !atEveryone && !soloChat && !groupReplyAllForChat {
 			// The stage expired after the group filter observed it. The
 			// unmentioned text is no longer an addressed instruction.
 			return nil
 		}
 	}
-	if p.attachmentWaitMentionEnabled() && chatType == "group" && botMentioned &&
+	if p.attachmentWaitMentionEnabled() && chatType == "group" && triggerMentioned &&
 		threadIsolationForChat && isThreadSessionKey(sessionKey) {
 		switch cmd := p.mentionedCommand(msgType, content, mentions); {
 		case !p.strictInbound && admittedBeforeDownload && cmd == "/new":
@@ -2808,7 +2817,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	// attachments from the same sender via the thread message list so files
 	// uploaded before bot engagement or before a process restart are recovered
 	// alongside in-memory staged attachments.
-	if p.attachmentWaitMentionEnabled() && threadIsolationForChat && chatType == "group" && botMentioned && !groupReplyAllForChat && isThreadSessionKey(sessionKey) {
+	if p.attachmentWaitMentionEnabled() && threadIsolationForChat && chatType == "group" && triggerMentioned && !groupReplyAllForChat && isThreadSessionKey(sessionKey) {
 		rctx.backfillThreadID = stringValue(msg.ThreadId)
 	}
 	if rctx.bootstrapThread && parentID == "" {
@@ -2828,8 +2837,8 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	return nil
 }
 
-func shouldSkipMentionedOthers(chatType string, groupReplyAll, skipWhenMentionOthers bool, mentionCount int, botMentioned bool) bool {
-	return chatType == "group" && groupReplyAll && skipWhenMentionOthers && mentionCount > 0 && !botMentioned
+func shouldSkipMentionedOthers(chatType string, groupReplyAll, skipWhenMentionOthers bool, mentionCount int, triggerMentioned bool) bool {
+	return chatType == "group" && groupReplyAll && skipWhenMentionOthers && mentionCount > 0 && !triggerMentioned
 }
 
 func (p *Platform) replyUnauthorizedAccess(ctx context.Context, rctx replyContext) {
@@ -5263,6 +5272,21 @@ func (p *Platform) fetchBotOpenID() (string, error) {
 func isBotMentioned(mentions []*larkim.MentionEvent, botOpenID string) bool {
 	for _, m := range mentions {
 		if m.Id != nil && m.Id.OpenId != nil && *m.Id.OpenId == botOpenID {
+			return true
+		}
+	}
+	return false
+}
+
+func isConfiguredMentioned(mentions []*larkim.MentionEvent, configured map[string]struct{}) bool {
+	if len(configured) == 0 {
+		return false
+	}
+	for _, mention := range mentions {
+		if mention.Id == nil || mention.Id.OpenId == nil {
+			continue
+		}
+		if _, ok := configured[strings.TrimSpace(*mention.Id.OpenId)]; ok {
 			return true
 		}
 	}
