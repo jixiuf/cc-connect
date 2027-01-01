@@ -1707,6 +1707,8 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 		return matchSubCommand(sub, []string{
 			"add", "addexec", "list", "del", "delete", "rm", "remove", "enable", "disable", "mute", "unmute", "setup",
 		}) == "addexec"
+	case "mention":
+		return len(args) > 1 && strings.EqualFold(args[1], "default")
 	default:
 		return false
 	}
@@ -10393,6 +10395,7 @@ var builtinCommands = []struct {
 	{[]string{"mode"}, "mode"},
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
+	{[]string{"mention"}, "mention"},
 	{[]string{"provider"}, "provider"},
 	{[]string{"memory"}, "memory"},
 	{[]string{"cron"}, "cron"},
@@ -11385,6 +11388,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdLang(p, msg, args)
 	case "quiet":
 		e.cmdQuiet(p, msg, args)
+	case "mention":
+		e.cmdMention(p, msg, args)
 	case "provider":
 		e.cmdProvider(p, msg, args)
 	case "memory":
@@ -11917,6 +11922,7 @@ func (e *Engine) cmdNew(p Platform, msg *Message, args []string) {
 	old := sessions.GetOrCreateActive(e.messageLaneKey(msg))
 	sessions.NewSession(e.messageLaneKey(msg), name)
 	e.interactiveMu.Unlock()
+	resetMentionParticipants(p, msg)
 
 	slog.Info("cmdNew: cleaning up old session", "session_key", msg.SessionKey)
 	// Only the close this /new just did counts, not a mark left earlier by
@@ -12152,6 +12158,7 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 		// Same ordering as the agent-session path below: a failed switch must
 		// not tear down the interaction that is still running in this chat.
 		e.cleanupInteractiveStateAfterSwitch(interactiveKey)
+		resetMentionParticipants(p, msg)
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSwitchSuccess, matched.Summary, localID, matched.MessageCount))
 		return
 	}
@@ -12170,6 +12177,7 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 	// Resolve the live interaction after the switch commits, not before a
 	// potentially blocking deletion wait. Preserve replacements during Close.
 	e.cleanupInteractiveStateAfterSwitch(interactiveKey)
+	resetMentionParticipants(p, msg)
 	if switched.HistoryLen() == 0 && matched.MessageCount > 0 {
 		if hp, ok := agent.(HistoryProvider); ok {
 			entries, err := hp.GetSessionHistory(e.ctx, matched.ID, 0)
@@ -14535,6 +14543,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/memory", action: "cmd:/memory"},
 				{command: "/allow", action: "cmd:/allow"},
 				{command: "/quiet", action: "cmd:/quiet"},
+				{command: "/mention", action: "cmd:/mention"},
 				{command: "/tts", action: "cmd:/tts"},
 			},
 		},
@@ -15895,6 +15904,76 @@ func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
 	}
 }
 
+func (e *Engine) cmdMention(p Platform, msg *Message, args []string) {
+	controller, ok := p.(MentionControlPlatform)
+	if !ok || msg.ChatType != "group" || strings.TrimSpace(msg.ChatID) == "" {
+		e.reply(p, msg.ReplyCtx, "/mention is only available in supported group chats.")
+		return
+	}
+	enabled, configured, isolated, overridden, err := controller.MentionStatus(msg.SessionKey, msg.ChatID)
+	if err != nil {
+		e.reply(p, msg.ReplyCtx, "❌ "+err.Error())
+		return
+	}
+	if len(args) == 0 || strings.EqualFold(args[0], "status") {
+		scope := "group"
+		if isolated {
+			scope = "thread"
+		}
+		source := "configured default"
+		if overridden {
+			source = "runtime override"
+		}
+		status := fmt.Sprintf("Mention auto-follow: %s (scope: %s, source: %s, configured default: %s)", onOff(enabled), scope, source, onOff(configured))
+		if len(args) == 0 {
+			status += "\n\nUsage:\n  /mention\n  /mention status\n  /mention on\n  /mention off\n  /mention on default\n  /mention off default"
+		}
+		e.reply(p, msg.ReplyCtx, status)
+		return
+	}
+	if len(args) > 2 || (len(args) == 2 && !strings.EqualFold(args[1], "default")) {
+		e.reply(p, msg.ReplyCtx, "Usage: /mention [status|on|off] [default]")
+		return
+	}
+	var next bool
+	switch strings.ToLower(args[0]) {
+	case "on":
+		next = true
+	case "off":
+		next = false
+	default:
+		e.reply(p, msg.ReplyCtx, "Usage: /mention [status|on|off] [default]")
+		return
+	}
+	persist := len(args) == 2
+	if err := controller.SetMention(msg.SessionKey, msg.ChatID, next, persist); err != nil {
+		e.reply(p, msg.ReplyCtx, "❌ "+err.Error())
+		return
+	}
+	scope := "group"
+	if isolated {
+		scope = "thread"
+	}
+	suffix := " until restart"
+	if persist {
+		suffix = " and saved as this group's default"
+	}
+	e.reply(p, msg.ReplyCtx, fmt.Sprintf("Mention auto-follow %s for this %s%s.", onOff(next), scope, suffix))
+}
+
+func onOff(v bool) string {
+	if v {
+		return "on"
+	}
+	return "off"
+}
+
+func resetMentionParticipants(p Platform, msg *Message) {
+	if controller, ok := p.(MentionControlPlatform); ok && msg != nil {
+		controller.ResetMentionParticipants(msg.SessionKey, msg.ChatID)
+	}
+}
+
 func (e *Engine) cmdTTS(p Platform, msg *Message, args []string) {
 	if e.tts == nil || !e.tts.Enabled || e.tts.TTS == nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgTTSNotEnabled))
@@ -16074,6 +16153,7 @@ func (e *Engine) cmdCancel(p Platform, msg *Message) {
 	// Create a new session (like /new)
 	sessions.NewSession(e.messageLaneKey(msg), "")
 	e.interactiveMu.Unlock()
+	resetMentionParticipants(p, msg)
 	go func() {
 		defer finishReset()
 		e.cleanupInteractiveStateForNew(interactiveKey, expected)

@@ -2503,6 +2503,57 @@ func SaveFeishuPlatformCredentials(opts FeishuCredentialUpdateOptions) (*FeishuC
 	}, nil
 }
 
+// SaveFeishuThreadAutoFollowDefault persists one group's /mention default on
+// the selected Feishu/Lark platform without rewriting unrelated config text.
+func SaveFeishuThreadAutoFollowDefault(projectName string, platformIndex int, chatID string, enabled bool) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+	if ConfigPath == "" {
+		return fmt.Errorf("config path not set")
+	}
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return fmt.Errorf("chat ID is required")
+	}
+	data, err := os.ReadFile(ConfigPath)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	var cfg Config
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	projectIndex := -1
+	for i := range cfg.Projects {
+		if cfg.Projects[i].Name == projectName {
+			projectIndex = i
+			break
+		}
+	}
+	if projectIndex < 0 {
+		return fmt.Errorf("project %q not found", projectName)
+	}
+	if platformIndex < 0 || platformIndex >= len(cfg.Projects[projectIndex].Platforms) {
+		return fmt.Errorf("platform index %d out of range", platformIndex)
+	}
+	platform := &cfg.Projects[projectIndex].Platforms[platformIndex]
+	if typ := strings.ToLower(strings.TrimSpace(platform.Type)); typ != "feishu" && typ != "lark" {
+		return fmt.Errorf("platform %d is %q, not feishu/lark", platformIndex, platform.Type)
+	}
+	if platform.Options == nil {
+		platform.Options = map[string]any{}
+	}
+	overrides, _ := platform.Options["thread_auto_follow_overrides"].(map[string]any)
+	if overrides == nil {
+		overrides = map[string]any{}
+		platform.Options["thread_auto_follow_overrides"] = overrides
+	}
+	overrides[chatID] = enabled
+	return saveSettingsDocument(data, &cfg, []documentEdit{
+		settingEdit("projects.platforms.options.thread_auto_follow_overrides", projectIndex, platformIndex, chatID, enabled),
+	})
+}
+
 func stringOption(v any) string {
 	if s, ok := v.(string); ok {
 		return s

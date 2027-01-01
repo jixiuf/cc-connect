@@ -44,6 +44,19 @@ type Platform interface {
 	Stop() error
 }
 
+// MentionControlPlatform lets /mention inspect and change a platform's
+// mention requirement for the current group or isolated thread.
+type MentionControlPlatform interface {
+	MentionStatus(sessionKey, chatID string) (enabled, configuredDefault, threadIsolated bool, overridden bool, err error)
+	SetMention(sessionKey, chatID string, enabled, persistDefault bool) error
+	ResetMentionParticipants(sessionKey, chatID string)
+}
+
+// MentionPersistenceAware receives the config writer used by /mention ... default.
+type MentionPersistenceAware interface {
+	SetMentionPersistence(func(chatID string, enabled bool) error)
+}
+
 // StrictInboundAdmissionPlatform marks an adapter instance whose ordinary
 // MessageHandler deliveries must use the committed inbound continuation.
 // The adapter must choose this mode before Start; it cannot mix legacy and

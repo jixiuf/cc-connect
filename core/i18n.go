@@ -790,6 +790,7 @@ const (
 	MsgBuiltinCmdMode      MsgKey = "mode"
 	MsgBuiltinCmdLang      MsgKey = "lang"
 	MsgBuiltinCmdQuiet     MsgKey = "quiet"
+	MsgBuiltinCmdMention   MsgKey = "mention"
 	MsgBuiltinCmdGoal      MsgKey = "goal"
 	MsgBuiltinCmdCompress  MsgKey = "compress"
 	MsgBuiltinCmdRetry     MsgKey = "retry"
@@ -5222,6 +5223,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "開關思考和工具進度訊息, 參數: [global]",
 		LangJapanese:           "思考/ツール進捗メッセージの表示切替, 引数: [global]",
 		LangSpanish:            "Alternar mensajes de progreso, arg: [global]",
+	},
+	MsgBuiltinCmdMention: {
+		LangEnglish:            "View/change mention auto-follow, arg: [on|off] [default]",
+		LangChinese:            "查看/切换免 @ 自动跟随，参数：[on|off] [default]",
+		LangTraditionalChinese: "查看/切換免 @ 自動跟隨，參數：[on|off] [default]",
+		LangJapanese:           "メンション自動追従の表示/切替、引数: [on|off] [default]",
+		LangSpanish:            "Ver/cambiar seguimiento sin mención, arg: [on|off] [default]",
 	},
 	MsgBuiltinCmdGoal: {
 		LangEnglish:            "Manage native goals: set/edit/show/pause/resume/clear/budget",

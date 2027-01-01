@@ -2140,6 +2140,35 @@ func writeTestConfig(t *testing.T, content string) {
 	})
 }
 
+func TestSaveFeishuThreadAutoFollowDefault(t *testing.T) {
+	writeTestConfig(t, `[[projects]]
+name = "demo"
+[projects.agent]
+type = "codex"
+[projects.agent.options]
+[[projects.platforms]]
+type = "feishu"
+[projects.platforms.options]
+app_id = "cli_test" # keep
+app_secret = "secret"
+`)
+	if err := SaveFeishuThreadAutoFollowDefault("demo", 0, "oc_group", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readTestConfig(t)
+	raw := cfg.Projects[0].Platforms[0].Options["thread_auto_follow_overrides"].(map[string]any)
+	if enabled, ok := raw["oc_group"].(bool); !ok || !enabled {
+		t.Fatalf("override = %#v", raw)
+	}
+	data, err := os.ReadFile(ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `app_id = "cli_test" # keep`) {
+		t.Fatal("unrelated config comment was not preserved")
+	}
+}
+
 func readTestConfig(t *testing.T) Config {
 	t.Helper()
 

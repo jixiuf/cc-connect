@@ -425,7 +425,7 @@ func main() {
 		providerWiring := wireAgentProviders(agent, proj.Agent)
 
 		var platforms []core.Platform
-		for _, pc := range proj.Platforms {
+		for platformIndex, pc := range proj.Platforms {
 			opts := make(map[string]any, len(pc.Options)+2)
 			for k, v := range pc.Options {
 				opts[k] = v
@@ -436,6 +436,13 @@ func main() {
 			if err != nil {
 				slog.Error("failed to create platform", "project", proj.Name, "type", pc.Type, "error", err)
 				os.Exit(1)
+			}
+			if mention, ok := p.(core.MentionPersistenceAware); ok {
+				projectName := proj.Name
+				index := platformIndex
+				mention.SetMentionPersistence(func(chatID string, enabled bool) error {
+					return config.SaveFeishuThreadAutoFollowDefault(projectName, index, chatID, enabled)
+				})
 			}
 			platforms = append(platforms, p)
 		}

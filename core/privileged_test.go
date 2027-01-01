@@ -54,6 +54,19 @@ func TestIsPrivilegedCommandInvocation_UnknownCmdNotPrivileged(t *testing.T) {
 	}
 }
 
+func TestIsPrivilegedCommandInvocation_MentionDefaultGate(t *testing.T) {
+	for _, args := range [][]string{nil, {"status"}, {"on"}, {"off"}} {
+		if isPrivilegedCommandInvocation("mention", args) {
+			t.Fatalf("/mention %v must not require admin", args)
+		}
+	}
+	for _, args := range [][]string{{"on", "default"}, {"off", "DEFAULT"}} {
+		if !isPrivilegedCommandInvocation("mention", args) {
+			t.Fatalf("/mention %v must require admin", args)
+		}
+	}
+}
+
 func TestHandleCommand_CommandsAddexecBlocksNonAdmin(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
@@ -103,4 +116,3 @@ func TestHandleCommand_CronAddexecBlocksNonAdmin(t *testing.T) {
 		t.Fatalf("expected admin-required reply; got %#v", sent)
 	}
 }
-

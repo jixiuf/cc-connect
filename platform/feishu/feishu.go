@@ -186,6 +186,11 @@ type Platform struct {
 	shareSessionInChannel      bool
 	threadIsolation            bool
 	threadIsolationOverrides   map[string]struct{}
+	threadAutoFollow           bool
+	threadAutoFollowOverrides  map[string]bool
+	mentionRuntimeOverrides    sync.Map // scope key -> bool
+	mentionParticipants        sync.Map // scope key + user_id -> struct{}
+	mentionPersist             func(chatID string, enabled bool) error
 	groupChatHistoryShare      bool
 	// soloChatReplyAll admits group messages without @bot when the chat has
 	// exactly one human member and one bot (this one): there is nobody else
@@ -478,6 +483,26 @@ func parseChatIDList(raw any) (map[string]struct{}, error) {
 	return result, nil
 }
 
+func parseBoolMap(raw any) (map[string]bool, error) {
+	out := map[string]bool{}
+	if raw == nil {
+		return out, nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("must be a TOML table")
+	}
+	for key, value := range m {
+		chatID := strings.TrimSpace(key)
+		enabled, valid := value.(bool)
+		if chatID == "" || !valid {
+			return nil, fmt.Errorf("entry %q must have a non-empty chat ID and boolean value", key)
+		}
+		out[chatID] = enabled
+	}
+	return out, nil
+}
+
 func parseGroupAllowFrom(raw any) (map[string]string, error) {
 	if raw == nil {
 		return nil, nil
@@ -615,6 +640,16 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 	threadIsolationOverrides, err := parseChatIDList(opts["thread_isolation_override_chats"])
 	if err != nil {
 		return nil, fmt.Errorf("%s: invalid thread_isolation_override_chats: %w", name, err)
+	}
+	threadAutoFollow, _ := opts["thread_auto_follow"].(bool)
+	if _, exists := opts["thread_auto_follow"]; exists {
+		if _, valid := opts["thread_auto_follow"].(bool); !valid {
+			return nil, fmt.Errorf("%s: thread_auto_follow must be a boolean", name)
+		}
+	}
+	threadAutoFollowOverrides, err := parseBoolMap(opts["thread_auto_follow_overrides"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: invalid thread_auto_follow_overrides: %w", name, err)
 	}
 	groupChatHistoryShare, _ := opts["group_chat_history_share"].(bool)
 	soloChatReplyAll, _ := opts["solo_chat_reply_all"].(bool)
@@ -809,6 +844,8 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		shareSessionInChannel:      shareSessionInChannel,
 		threadIsolation:            threadIsolation,
 		threadIsolationOverrides:   threadIsolationOverrides,
+		threadAutoFollow:           threadAutoFollow,
+		threadAutoFollowOverrides:  threadAutoFollowOverrides,
 		groupChatHistoryShare:      groupChatHistoryShare,
 		soloChatReplyAll:           soloChatReplyAll,
 		resolveMentions:            resolveMentionsOpt,
@@ -879,6 +916,93 @@ func (p *Platform) threadIsolationForChat(chatID string) bool {
 func (p *Platform) threadIsolationForSessionKey(sessionKey string) bool {
 	parts := strings.SplitN(sessionKey, ":", 3)
 	return len(parts) == 3 && isThreadSessionKey(sessionKey) && p.threadIsolationForChat(parts[1])
+}
+
+func (p *Platform) configuredThreadAutoFollow(chatID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if enabled, ok := p.threadAutoFollowOverrides[strings.TrimSpace(chatID)]; ok {
+		return enabled
+	}
+	return p.threadAutoFollow
+}
+
+func (p *Platform) mentionScopeKey(sessionKey, chatID string) string {
+	if p.threadIsolationForChat(chatID) && isThreadSessionKey(sessionKey) {
+		return sessionKey
+	}
+	return p.platformName + ":" + strings.TrimSpace(chatID)
+}
+
+func (p *Platform) mentionEnabled(sessionKey, chatID string) (bool, bool) {
+	if value, ok := p.mentionRuntimeOverrides.Load(p.mentionScopeKey(sessionKey, chatID)); ok {
+		return value.(bool), true
+	}
+	return p.configuredThreadAutoFollow(chatID), false
+}
+
+func (p *Platform) mentionParticipantKey(sessionKey, chatID, userID string) string {
+	return p.mentionScopeKey(sessionKey, chatID) + "\x00" + strings.TrimSpace(userID)
+}
+
+func (p *Platform) hasMentionParticipant(sessionKey, chatID, userID string) bool {
+	if strings.TrimSpace(userID) == "" {
+		return false
+	}
+	_, ok := p.mentionParticipants.Load(p.mentionParticipantKey(sessionKey, chatID, userID))
+	return ok
+}
+
+func (p *Platform) markMentionParticipant(sessionKey, chatID, userID string) {
+	if strings.TrimSpace(userID) != "" {
+		p.mentionParticipants.Store(p.mentionParticipantKey(sessionKey, chatID, userID), struct{}{})
+	}
+}
+
+func (p *Platform) ResetMentionParticipants(sessionKey, chatID string) {
+	prefix := p.mentionScopeKey(sessionKey, chatID) + "\x00"
+	p.mentionParticipants.Range(func(key, _ any) bool {
+		if value, ok := key.(string); ok && strings.HasPrefix(value, prefix) {
+			p.mentionParticipants.Delete(key)
+		}
+		return true
+	})
+}
+
+func (p *Platform) MentionStatus(sessionKey, chatID string) (bool, bool, bool, bool, error) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return false, false, false, false, fmt.Errorf("missing group chat ID")
+	}
+	enabled, overridden := p.mentionEnabled(sessionKey, chatID)
+	return enabled, p.configuredThreadAutoFollow(chatID), p.threadIsolationForChat(chatID), overridden, nil
+}
+
+func (p *Platform) SetMention(sessionKey, chatID string, enabled, persistDefault bool) error {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return fmt.Errorf("missing group chat ID")
+	}
+	if persistDefault {
+		if p.mentionPersist == nil {
+			return fmt.Errorf("mention default persistence is unavailable")
+		}
+		if err := p.mentionPersist(chatID, enabled); err != nil {
+			return fmt.Errorf("save mention default: %w", err)
+		}
+		p.mu.Lock()
+		if p.threadAutoFollowOverrides == nil {
+			p.threadAutoFollowOverrides = map[string]bool{}
+		}
+		p.threadAutoFollowOverrides[chatID] = enabled
+		p.mu.Unlock()
+	}
+	p.mentionRuntimeOverrides.Store(p.mentionScopeKey(sessionKey, chatID), enabled)
+	return nil
+}
+
+func (p *Platform) SetMentionPersistence(fn func(chatID string, enabled bool) error) {
+	p.mentionPersist = fn
 }
 
 // chatAllowed reports whether this platform entry owns chatID. deny_chat has
@@ -2539,6 +2663,11 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	}
 	atEveryone := p.respondToAtEveryoneAndHere && msg.Content != nil && strings.Contains(*msg.Content, "@_all")
 	threadIsolationForChat := p.threadIsolationForChat(chatID)
+	mentionAutoFollow, _ := p.mentionEnabled(sessionKey, chatID)
+	participantAutoFollow := mentionAutoFollow && p.hasMentionParticipant(sessionKey, chatID, userID)
+	if threadIsolationForChat {
+		participantAutoFollow = participantAutoFollow && p.isActiveThreadSession(sessionKey)
+	}
 	holdScoped := threadIsolationForChat && isThreadSessionKey(sessionKey) && p.attachmentWaitMentionEnabled()
 	legacyThreadAttachment := chatType == "group" && !groupReplyAllForChat && filterActive &&
 		!triggerMentioned && !atEveryone && threadIsolationForChat && isAttachmentMsgType(msgType) &&
@@ -2551,7 +2680,7 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 		!triggerMentioned && !atEveryone && len(msg.Mentions) == 0 && !legacyThreadAttachment &&
 		(!holdScoped || !canStageAttachment(msgType)) &&
 		core.AllowList(p.allowFromForChat(chatID), userID) && p.chatAllowed(chatID) && p.isSoloChat(chatID)
-	triggered := triggerMentioned || atEveryone || soloChat
+	triggered := triggerMentioned || atEveryone || soloChat || participantAutoFollow
 
 	// When group_reply_all is enabled, optionally let another bot own messages
 	// that explicitly mention someone else. An empty botOpenID is deliberately
@@ -2611,6 +2740,8 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 				slog.Debug(p.tag()+": responding to @all message", "chat_id", chatID)
 			case stagedCandidate:
 				slog.Debug(p.tag()+": releasing staged attachments with same sender's text", "session_key", sessionKey)
+			case participantAutoFollow:
+				slog.Debug(p.tag()+": admitting message in auto-follow thread", "chat_id", chatID, "session_key", sessionKey)
 			// Once a thread has been engaged via @bot, allow follow-up
 			// attachment-only messages (image/file/audio) in the same thread
 			// through without re-mentioning the bot. Plain text and rich-text
@@ -2674,6 +2805,9 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 			p.replyUnauthorizedAccess(ctx, replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey})
 		}
 		return nil
+	}
+	if chatType == "group" && triggerMentioned {
+		p.markMentionParticipant(sessionKey, chatID, userID)
 	}
 
 	if msg.Content == nil && msgType != "merge_forward" && msgType != "interactive" {
