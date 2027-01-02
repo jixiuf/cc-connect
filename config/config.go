@@ -2503,7 +2503,7 @@ func SaveFeishuPlatformCredentials(opts FeishuCredentialUpdateOptions) (*FeishuC
 	}, nil
 }
 
-// SaveFeishuThreadAutoFollowDefault persists one group's /mention default on
+// SaveFeishuThreadAutoFollowDefault persists one group's /at default on
 // the selected Feishu/Lark platform without rewriting unrelated config text.
 func SaveFeishuThreadAutoFollowDefault(projectName string, platformIndex int, chatID string, enabled bool) error {
 	configMu.Lock()

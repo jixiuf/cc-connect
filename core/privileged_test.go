@@ -54,15 +54,15 @@ func TestIsPrivilegedCommandInvocation_UnknownCmdNotPrivileged(t *testing.T) {
 	}
 }
 
-func TestIsPrivilegedCommandInvocation_MentionDefaultGate(t *testing.T) {
+func TestIsPrivilegedCommandInvocation_AtDefaultGate(t *testing.T) {
 	for _, args := range [][]string{nil, {"status"}, {"on"}, {"off"}} {
-		if isPrivilegedCommandInvocation("mention", args) {
-			t.Fatalf("/mention %v must not require admin", args)
+		if isPrivilegedCommandInvocation("at", args) {
+			t.Fatalf("/at %v must not require admin", args)
 		}
 	}
 	for _, args := range [][]string{{"on", "default"}, {"off", "DEFAULT"}} {
-		if !isPrivilegedCommandInvocation("mention", args) {
-			t.Fatalf("/mention %v must require admin", args)
+		if !isPrivilegedCommandInvocation("at", args) {
+			t.Fatalf("/at %v must require admin", args)
 		}
 	}
 }

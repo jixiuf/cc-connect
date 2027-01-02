@@ -1255,8 +1255,8 @@ app_secret = "your-feishu-app-secret"
 #                                  # 设为 true 且开启 group_reply_all 或 group_reply_all_chats 时，@其他人但未 @本机器人 的消息不会触发
 # group_reply_all_chats = "oc_group_a,oc_group_b" # Only these groups bypass @mention; a non-empty list overrides group_reply_all / require_mention
 #                           # 仅指定群免 @；非空列表优先于 group_reply_all / require_mention，其他群保留原有提及和话题规则
-# thread_auto_follow = false # Isolated threads: after first @, follow without another @; non-isolated groups: reply to all messages
-# thread_auto_follow_overrides = { oc_group_a = true } # Per-group defaults; /mention on|off default writes here
+# thread_auto_follow = false # After a user's first @, follow in the thread (or whole group when non-isolated) without another @
+# thread_auto_follow_overrides = { oc_group_a = true } # Per-group defaults; /at off default enables, /at on default disables
 #                           # Also accepts ["oc_group_a", "oc_group_b"]; omitted/empty keeps existing defaults
 #                           # 也支持字符串数组；未配置或为空时保留默认行为。allow_from / allow_chat 仍然生效
 #                           # Receiving unmentioned messages requires the published im:message.group_msg permission

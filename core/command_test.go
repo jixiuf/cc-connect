@@ -266,6 +266,9 @@ func TestBuiltinCommandNames_NoCollisions(t *testing.T) {
 		"background": "bg",
 		"fg":         "fg",
 		"foreground": "fg",
+		"at":         "at",
+		"timer":      "timer",
+		"remind":     "timer",
 	} {
 		if got := matchBuiltinCommand(input); got != want {
 			t.Errorf("matchBuiltinCommand(%q) = %q, want %q", input, got, want)

@@ -1707,7 +1707,7 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 		return matchSubCommand(sub, []string{
 			"add", "addexec", "list", "del", "delete", "rm", "remove", "enable", "disable", "mute", "unmute", "setup",
 		}) == "addexec"
-	case "mention":
+	case "at":
 		return len(args) > 1 && strings.EqualFold(args[1], "default")
 	default:
 		return false
@@ -10395,11 +10395,11 @@ var builtinCommands = []struct {
 	{[]string{"mode"}, "mode"},
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
-	{[]string{"mention"}, "mention"},
+	{[]string{"at"}, "at"},
 	{[]string{"provider"}, "provider"},
 	{[]string{"memory"}, "memory"},
 	{[]string{"cron"}, "cron"},
-	{[]string{"timer", "at", "remind"}, "timer"},
+	{[]string{"timer", "remind"}, "timer"},
 	{[]string{"heartbeat", "hb"}, "heartbeat"},
 	{[]string{"compress", "compact"}, "compress"},
 	{[]string{"goal"}, "goal"},
@@ -11388,8 +11388,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdLang(p, msg, args)
 	case "quiet":
 		e.cmdQuiet(p, msg, args)
-	case "mention":
-		e.cmdMention(p, msg, args)
+	case "at":
+		e.cmdAt(p, msg, args)
 	case "provider":
 		e.cmdProvider(p, msg, args)
 	case "memory":
@@ -14543,7 +14543,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/memory", action: "cmd:/memory"},
 				{command: "/allow", action: "cmd:/allow"},
 				{command: "/quiet", action: "cmd:/quiet"},
-				{command: "/mention", action: "cmd:/mention"},
+				{command: "/at", action: "cmd:/at"},
 				{command: "/tts", action: "cmd:/tts"},
 			},
 		},
@@ -15904,10 +15904,10 @@ func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
 	}
 }
 
-func (e *Engine) cmdMention(p Platform, msg *Message, args []string) {
+func (e *Engine) cmdAt(p Platform, msg *Message, args []string) {
 	controller, ok := p.(MentionControlPlatform)
 	if !ok || msg.ChatType != "group" || strings.TrimSpace(msg.ChatID) == "" {
-		e.reply(p, msg.ReplyCtx, "/mention is only available in supported group chats.")
+		e.reply(p, msg.ReplyCtx, "/at 仅支持已启用该功能的群聊。")
 		return
 	}
 	enabled, configured, isolated, overridden, err := controller.MentionStatus(msg.SessionKey, msg.ChatID)
@@ -15916,49 +15916,61 @@ func (e *Engine) cmdMention(p Platform, msg *Message, args []string) {
 		return
 	}
 	if len(args) == 0 || strings.EqualFold(args[0], "status") {
-		scope := "group"
+		scope := "当前群"
 		if isolated {
-			scope = "thread"
+			scope = "当前话题"
 		}
-		source := "configured default"
+		source := "配置默认值"
 		if overridden {
-			source = "runtime override"
+			source = "运行时覆盖值"
 		}
-		status := fmt.Sprintf("Mention auto-follow: %s (scope: %s, source: %s, configured default: %s)", onOff(enabled), scope, source, onOff(configured))
+		status := fmt.Sprintf("需要每条消息都 @：%s（作用域：%s，来源：%s，配置默认值：%s）\n首次 @ 后自动跟随：%s",
+			zhOnOff(!enabled), scope, source, zhOnOff(!configured), zhOnOff(enabled))
 		if len(args) == 0 {
-			status += "\n\nUsage:\n  /mention\n  /mention status\n  /mention on\n  /mention off\n  /mention on default\n  /mention off default"
+			status += "\n\n" + atUsageZH()
 		}
 		e.reply(p, msg.ReplyCtx, status)
 		return
 	}
 	if len(args) > 2 || (len(args) == 2 && !strings.EqualFold(args[1], "default")) {
-		e.reply(p, msg.ReplyCtx, "Usage: /mention [status|on|off] [default]")
+		e.reply(p, msg.ReplyCtx, atUsageZH())
 		return
 	}
-	var next bool
+	var autoFollow bool
 	switch strings.ToLower(args[0]) {
 	case "on":
-		next = true
+		autoFollow = false
 	case "off":
-		next = false
+		autoFollow = true
 	default:
-		e.reply(p, msg.ReplyCtx, "Usage: /mention [status|on|off] [default]")
+		e.reply(p, msg.ReplyCtx, atUsageZH())
 		return
 	}
 	persist := len(args) == 2
-	if err := controller.SetMention(msg.SessionKey, msg.ChatID, next, persist); err != nil {
+	if err := controller.SetMention(msg.SessionKey, msg.ChatID, autoFollow, persist); err != nil {
 		e.reply(p, msg.ReplyCtx, "❌ "+err.Error())
 		return
 	}
-	scope := "group"
+	scope := "当前群"
 	if isolated {
-		scope = "thread"
+		scope = "当前话题"
 	}
-	suffix := " until restart"
+	suffix := "，重启后失效"
 	if persist {
-		suffix = " and saved as this group's default"
+		suffix = "，并已保存为当前群默认值"
 	}
-	e.reply(p, msg.ReplyCtx, fmt.Sprintf("Mention auto-follow %s for this %s%s.", onOff(next), scope, suffix))
+	e.reply(p, msg.ReplyCtx, fmt.Sprintf("已将%s的“每条消息都需要 @”设为%s%s。首次 @ 后自动跟随：%s。",
+		scope, zhOnOff(!autoFollow), suffix, zhOnOff(autoFollow)))
+}
+
+func atUsageZH() string {
+	return "用法：\n" +
+		"  /at                  查看当前状态和用法\n" +
+		"  /at status           查看当前状态\n" +
+		"  /at on               要求后续每条消息都 @ 机器人\n" +
+		"  /at off              首次 @ 后，后续消息无需再 @\n" +
+		"  /at on default       要求每条消息都 @，并保存为当前群默认值\n" +
+		"  /at off default      首次 @ 后自动跟随，并保存为当前群默认值"
 }
 
 func onOff(v bool) string {
@@ -15966,6 +15978,13 @@ func onOff(v bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+func zhOnOff(v bool) string {
+	if v {
+		return "开启"
+	}
+	return "关闭"
 }
 
 func resetMentionParticipants(p Platform, msg *Message) {

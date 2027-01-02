@@ -44,7 +44,7 @@ type Platform interface {
 	Stop() error
 }
 
-// MentionControlPlatform lets /mention inspect and change a platform's
+// MentionControlPlatform lets /at inspect and change a platform's
 // mention requirement for the current group or isolated thread.
 type MentionControlPlatform interface {
 	MentionStatus(sessionKey, chatID string) (enabled, configuredDefault, threadIsolated bool, overridden bool, err error)
@@ -52,7 +52,7 @@ type MentionControlPlatform interface {
 	ResetMentionParticipants(sessionKey, chatID string)
 }
 
-// MentionPersistenceAware receives the config writer used by /mention ... default.
+// MentionPersistenceAware receives the config writer used by /at ... default.
 type MentionPersistenceAware interface {
 	SetMentionPersistence(func(chatID string, enabled bool) error)
 }

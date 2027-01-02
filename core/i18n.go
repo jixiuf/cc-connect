@@ -790,7 +790,7 @@ const (
 	MsgBuiltinCmdMode      MsgKey = "mode"
 	MsgBuiltinCmdLang      MsgKey = "lang"
 	MsgBuiltinCmdQuiet     MsgKey = "quiet"
-	MsgBuiltinCmdMention   MsgKey = "mention"
+	MsgBuiltinCmdAt        MsgKey = "at"
 	MsgBuiltinCmdGoal      MsgKey = "goal"
 	MsgBuiltinCmdCompress  MsgKey = "compress"
 	MsgBuiltinCmdRetry     MsgKey = "retry"
@@ -5224,7 +5224,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "思考/ツール進捗メッセージの表示切替, 引数: [global]",
 		LangSpanish:            "Alternar mensajes de progreso, arg: [global]",
 	},
-	MsgBuiltinCmdMention: {
+	MsgBuiltinCmdAt: {
 		LangEnglish:            "View/change mention auto-follow, arg: [on|off] [default]",
 		LangChinese:            "查看/切换免 @ 自动跟随，参数：[on|off] [default]",
 		LangTraditionalChinese: "查看/切換免 @ 自動跟隨，參數：[on|off] [default]",
