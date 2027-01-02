@@ -4017,7 +4017,9 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 
 	// Resolve aliases on user text BEFORE merging ExtraContent, so reply
 	// quotes and platform context survive alias resolution (PR #420 fix).
-	content = e.resolveAlias(content)
+	if !msg.presetExpanded {
+		content = e.resolveAlias(content)
+	}
 	if msg.ExtraContent != "" {
 		if content == "" {
 			msg.Content = msg.ExtraContent
@@ -4029,7 +4031,7 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 	}
 
 	// Rate limit check (per-user role-based, then global fallback)
-	if !e.checkRateLimit(msg) {
+	if !msg.presetExpanded && !e.checkRateLimit(msg) {
 		slog.Info("message rate limited",
 			"session", msg.SessionKey, "user_id", msg.UserID, "user", msg.UserName)
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRateLimited))
@@ -10390,6 +10392,7 @@ var builtinCommands = []struct {
 	{[]string{"usage", "quota"}, "usage"},
 	{[]string{"history"}, "history"},
 	{[]string{"allow"}, "allow"},
+	{[]string{"preset", "presets"}, "preset"},
 	{[]string{"model"}, "model"},
 	{[]string{"reasoning", "effort"}, "reasoning"},
 	{[]string{"mode"}, "mode"},
@@ -11378,6 +11381,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdHistory(p, msg, args)
 	case "allow":
 		e.cmdAllow(p, msg, args)
+	case "preset":
+		e.cmdPreset(p, msg, args)
 	case "model":
 		e.cmdModel(p, msg, args)
 	case "reasoning":
@@ -14535,6 +14540,7 @@ func helpCardGroups() []helpCardGroup {
 			key:      "agent",
 			titleKey: MsgHelpAgentSection,
 			items: []helpCardItem{
+				{command: "/preset", action: "cmd:/preset"},
 				{command: "/model", action: "nav:/model"},
 				{command: "/reasoning", action: "nav:/reasoning"},
 				{command: "/mode", action: "nav:/mode"},

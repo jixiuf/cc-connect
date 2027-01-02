@@ -785,6 +785,7 @@ const (
 	MsgBuiltinCmdProvider  MsgKey = "provider"
 	MsgBuiltinCmdMemory    MsgKey = "memory"
 	MsgBuiltinCmdAllow     MsgKey = "allow"
+	MsgBuiltinCmdPreset    MsgKey = "preset"
 	MsgBuiltinCmdModel     MsgKey = "model"
 	MsgBuiltinCmdReasoning MsgKey = "reasoning"
 	MsgBuiltinCmdMode      MsgKey = "mode"
@@ -814,6 +815,17 @@ const (
 	MsgBuiltinCmdDir       MsgKey = "dir"
 	MsgBuiltinCmdDiff      MsgKey = "diff"
 	MsgBuiltinCmdPs        MsgKey = "ps"
+
+	MsgPresetTitle              MsgKey = "preset_title"
+	MsgPresetNotSupported       MsgKey = "preset_not_supported"
+	MsgPresetListFailed         MsgKey = "preset_list_failed"
+	MsgPresetEmpty              MsgKey = "preset_empty"
+	MsgPresetUsage              MsgKey = "preset_usage"
+	MsgPresetNotFound           MsgKey = "preset_not_found"
+	MsgPresetRun                MsgKey = "preset_run"
+	MsgPresetRunning            MsgKey = "preset_running"
+	MsgPresetUnsafe             MsgKey = "preset_unsafe"
+	MsgPresetCommandUnsupported MsgKey = "preset_command_unsupported"
 
 	MsgDiffEmpty       MsgKey = "diff_empty"
 	MsgDiffNoDiff2HTML MsgKey = "diff_no_diff2html"
@@ -914,6 +926,36 @@ const (
 )
 
 var messages = map[MsgKey]map[Language]string{
+	MsgPresetTitle: {
+		LangEnglish: "Presets", LangChinese: "快捷任务", LangTraditionalChinese: "快捷任務", LangJapanese: "プリセット", LangSpanish: "Presets",
+	},
+	MsgPresetNotSupported: {
+		LangEnglish: "This agent does not provide presets.", LangChinese: "当前 Agent 不提供 preset。", LangTraditionalChinese: "目前 Agent 不提供 preset。", LangJapanese: "この Agent は preset を提供していません。", LangSpanish: "Este agente no proporciona presets.",
+	},
+	MsgPresetListFailed: {
+		LangEnglish: "Failed to list presets: %v", LangChinese: "读取 preset 失败：%v", LangTraditionalChinese: "讀取 preset 失敗：%v", LangJapanese: "preset の取得に失敗しました: %v", LangSpanish: "No se pudieron listar los presets: %v",
+	},
+	MsgPresetEmpty: {
+		LangEnglish: "No presets are configured.", LangChinese: "尚未配置 preset。", LangTraditionalChinese: "尚未設定 preset。", LangJapanese: "preset は設定されていません。", LangSpanish: "No hay presets configurados.",
+	},
+	MsgPresetUsage: {
+		LangEnglish: "Usage: `/preset [slot]` or `/preset run <slot>`", LangChinese: "用法：`/preset [槽位]` 或 `/preset run <槽位>`", LangTraditionalChinese: "用法：`/preset [槽位]` 或 `/preset run <槽位>`", LangJapanese: "使い方: `/preset [スロット]` または `/preset run <スロット>`", LangSpanish: "Uso: `/preset [ranura]` o `/preset run <ranura>`",
+	},
+	MsgPresetNotFound: {
+		LangEnglish: "Preset slot `%s` was not found.", LangChinese: "未找到 preset 槽位 `%s`。", LangTraditionalChinese: "找不到 preset 槽位 `%s`。", LangJapanese: "preset スロット `%s` が見つかりません。", LangSpanish: "No se encontró la ranura de preset `%s`.",
+	},
+	MsgPresetRun: {
+		LangEnglish: "Run", LangChinese: "执行", LangTraditionalChinese: "執行", LangJapanese: "実行", LangSpanish: "Ejecutar",
+	},
+	MsgPresetRunning: {
+		LangEnglish: "▶ Running preset %s: %s", LangChinese: "▶ 正在执行 preset %s：%s", LangTraditionalChinese: "▶ 正在執行 preset %s：%s", LangJapanese: "▶ preset %s を実行中: %s", LangSpanish: "▶ Ejecutando preset %s: %s",
+	},
+	MsgPresetUnsafe: {
+		LangEnglish: "This preset is empty or contains a shell command and cannot be run.", LangChinese: "该 preset 为空或包含 shell 命令，不能执行。", LangTraditionalChinese: "該 preset 為空或包含 shell 命令，無法執行。", LangJapanese: "この preset は空か shell コマンドを含むため実行できません。", LangSpanish: "Este preset está vacío o contiene un comando shell y no se puede ejecutar.",
+	},
+	MsgPresetCommandUnsupported: {
+		LangEnglish: "Preset command `%s` is only supported by the Codex TUI and cannot be run here.", LangChinese: "preset 命令 `%s` 仅由 Codex TUI 支持，无法在这里执行。", LangTraditionalChinese: "preset 命令 `%s` 僅由 Codex TUI 支援，無法在這裡執行。", LangJapanese: "preset コマンド `%s` は Codex TUI 専用のため、ここでは実行できません。", LangSpanish: "El comando de preset `%s` solo es compatible con Codex TUI y no se puede ejecutar aquí.",
+	},
 	MsgImageDeliveryIncomplete: {
 		LangEnglish:            "Image delivery incomplete: %d/%d confirmed. Check the failed group before retrying only the unconfirmed remainder: %v",
 		LangChinese:            "图片发送未完成：已确认 %d/%d 张。请核对失败批次后，仅补发未确认的剩余图片：%v",
@@ -5195,6 +5237,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "查看/切換模型，參數: [名稱]",
 		LangJapanese:           "モデルの表示/切り替え、引数: [名前]",
 		LangSpanish:            "Ver/cambiar modelo, arg: [nombre]",
+	},
+	MsgBuiltinCmdPreset: {
+		LangEnglish:            "List or run agent presets, arg: [list|run] [slot]",
+		LangChinese:            "列出或执行 Agent preset，参数：[list|run] [槽位]",
+		LangTraditionalChinese: "列出或執行 Agent preset，參數：[list|run] [槽位]",
+		LangJapanese:           "Agent preset の一覧表示または実行、引数: [list|run] [スロット]",
+		LangSpanish:            "Listar o ejecutar presets del agente, arg: [list|run] [ranura]",
 	},
 	MsgBuiltinCmdReasoning: {
 		LangEnglish:            "View/switch reasoning effort, arg: [level]",

@@ -481,6 +481,7 @@ type Message struct {
 	ProviderTimestampAbsent bool
 	strictLegacyClaimed     bool                     // Set by Core only after a strict original's durable claim.
 	retryResend             bool                     // Set by cmdRetry on the resend after a successful revert.
+	presetExpanded          bool                     // Core-only: preset input already passed admission/rate checks as its command.
 	committedVoiceReceipt   *InboundCommittedReceipt // Core-only continuation after durable voice claim
 	committedInboundReceipt *InboundCommittedReceipt // Core-only ordinary batch after durable claim
 	// CardAnswerRendered is set by platforms whose card/button callback both

@@ -48,6 +48,8 @@ Each user gets an independent session with full conversation context. Manage ses
 | `/model` | Choose an available model |
 | `/model list` | Show the full model list as text |
 | `/model switch <alias>` | Switch by model name, alias, or list number |
+| `/preset [slot]` | List Codex presets, or run one slot |
+| `/preset run <slot>` | Run a Codex preset slot |
 | `/dir [path]` | Show or switch the agent work directory |
 | `/allow <tool>` | Pre-allow a tool (next session) |
 | `/reasoning [level]` | View or switch reasoning effort (for example, Codex or Antigravity with `--effort`) |

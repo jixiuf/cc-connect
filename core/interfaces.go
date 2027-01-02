@@ -849,6 +849,21 @@ type CommandProvider interface {
 	CommandDirs() []string
 }
 
+// Preset is one reusable agent input. Slot is an agent-defined stable key
+// shown to users (for example Codex's 0-9 quick-dial slots).
+type Preset struct {
+	Slot  string
+	Label string
+	Input string
+}
+
+// PresetProvider is an optional read-only capability for agents that expose
+// reusable prompts or commands. Managing presets remains the agent client's
+// responsibility; cc-connect only lists and executes them.
+type PresetProvider interface {
+	ListPresets(ctx context.Context) ([]Preset, error)
+}
+
 // SkillProvider is an optional interface for agents that expose skills via
 // local directories (e.g. .claude/skills/<name>/SKILL.md). Only the depth-1
 // layout is recognised: each immediate subdirectory of the returned dirs

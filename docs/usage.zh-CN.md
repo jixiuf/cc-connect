@@ -49,6 +49,8 @@ cc-connect 完整功能使用指南。
 | `/model` | 选择可用模型 |
 | `/model list` | 以文本显示完整模型列表 |
 | `/model switch <别名>` | 按模型名、别名或列表序号切换 |
+| `/preset [槽位]` | 列出 Codex presets，或执行指定槽位 |
+| `/preset run <槽位>` | 执行指定 Codex preset |
 | `/dir [路径]` | 查看或切换 Agent 工作目录 |
 | `/show <引用>` | 按引用查看文件、目录或代码片段 |
 | `/allow <工具名>` | 预授权工具 |
