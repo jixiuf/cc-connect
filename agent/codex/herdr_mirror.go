@@ -102,9 +102,10 @@ func (s *appServerSession) startHerdrMirror(cfg herdrMirrorConfig, remoteURL str
 
 func mirrorLabels(cfg herdrMirrorConfig, threadID string) map[string]string {
 	labels := map[string]string{
-		"cc-connect.agent":   "codex",
-		"cc-connect.project": mirrorKey(cfg.Project),
-		"cc-connect.session": mirrorKey(threadID),
+		"cc-connect.agent":        "codex",
+		"cc-connect.codex-thread": threadID,
+		"cc-connect.project":      mirrorKey(cfg.Project),
+		"cc-connect.session":      mirrorKey(threadID),
 	}
 	if cfg.Space != "" {
 		labels["herdr.space"] = cfg.Space

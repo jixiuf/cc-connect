@@ -49,12 +49,15 @@ func TestNewHerdrMirrorConfigTabRequiresSpace(t *testing.T) {
 }
 
 func TestStartHerdrMirrorWritesHerdrAndHerdrelPlacementLabels(t *testing.T) {
-	labels := mirrorLabels(herdrMirrorConfig{Project: "code", Space: "feishu", Tab: "chat-1"}, "thread-1")
+	const threadID = "01a2bc9f-933b-73e1-a6ff-9681d16712dc"
+	labels := mirrorLabels(herdrMirrorConfig{Project: "code", Space: "feishu", Tab: "chat-1"}, threadID)
 	want := map[string]string{
-		"herdr.space":   "feishu",
-		"herdrel.group": "feishu",
-		"herdr.tab":     "chat-1",
-		"herdrel.name":  "chat-1",
+		"cc-connect.agent":        "codex",
+		"cc-connect.codex-thread": threadID,
+		"herdr.space":             "feishu",
+		"herdrel.group":           "feishu",
+		"herdr.tab":               "chat-1",
+		"herdrel.name":            "chat-1",
 	}
 	for key, value := range want {
 		if labels[key] != value {
